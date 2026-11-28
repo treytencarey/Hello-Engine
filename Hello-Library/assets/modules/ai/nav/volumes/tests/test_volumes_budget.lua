@@ -83,6 +83,8 @@ local midway_changed = false
 
 -- A new volume owes every carrier a bake, so several jobs can be open. Each frame with one open,
 -- how many of them got further: none is a stall, and more than one means the slice was not shared.
+-- It runs after the bake, past its sync point, so it reads the run of its own frame: a job's first
+-- insert and its last run's removal are seen in that frame, not the next beside another carrier's run.
 app:add_systems(Update, {
     Query[{ with = { "zz/name", "ai/nav/volumes/job" } }],
 }, function(jobs)
@@ -106,7 +108,7 @@ app:add_systems(Update, {
         crowded = crowded + (moved > 1 and 1 or 0)
     end
     last = now
-end):in_set("zz/volumes_budget_suite_count")
+end):in_set("zz/volumes_budget_suite_count"):after("ai/nav/volumes/bake")
 
 app:add_systems(Update, { World, Res[Time], Commands }, function(world, time, commands)
     clock = clock + time:delta_secs()

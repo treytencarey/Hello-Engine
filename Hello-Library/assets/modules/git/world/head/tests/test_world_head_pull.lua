@@ -18,6 +18,14 @@ require("modules/core/world/creator.lua")
 require("modules/core/mod_registry/init.lua")
 
 local helpers = require("modules/core/test_helpers.lua")
+local Shared = require("modules/core/world/shared.lua")
+
+-- Root's facts, which a server world's infra waits for: a server launch on the public default
+-- credential, allowed as a credential-less rig allows it.
+Shared.process_info().mode = "server"
+Shared.set_gateway_entries({ { scope_root = "github:zz/rig", credential = Shared.DEFAULT_GATEWAY_CREDENTIAL,
+    allow_default = true } })
+app:add_systems(Startup, { Commands }, function(commands) Shared.publish_process(nil, commands) end)
 
 local suite = helpers.create_suite("GitWorldHeadPullSuite")
 local T = suite.assert_test
