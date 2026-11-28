@@ -75,26 +75,31 @@ end):in_set("camera/first_person"):before("camera/3d/aim")
 
 -- The eye sits at the head. Written only once `camera/3d` exists: writing it earlier would
 -- put the base on the entity directly, and it would not leave with this mod.
+-- A switch of camera mod has both on the carrier for a frame or more, and the one leaving can
+-- write `camera/3d` after this, with nothing changing once it has gone. So an offset anyone
+-- changed is put back at the head, written only when it is elsewhere, so this write doesn't
+-- run it again.
 app:add_systems(Update, {
     Query[{
         ["or"] = {
-            changed = { "camera" },
-            added = { "camera/first_person", "camera/3d" },
+            changed = { "camera", "camera/3d" },
+            added = { "camera/first_person" },
         },
         with = { "camera", Mut["camera/3d"], "camera/first_person" },
     }],
 }, function(carriers)
     for _, e in ipairs(carriers:iter_mut()) do
         local cam = e:get("camera")
+        local c3d = e:get("camera/3d")
+        local was = c3d.offset or {}
         -- `camera` arrives as `{}` and gets its defaults when its own mod loads, which can
         -- be a frame later. Filling them is a change to `camera`, which runs this again.
-        if cam.height ~= nil then
-            local was = (e:get("camera/3d").offset or {}).y
-            if was ~= cam.height then
+        if cam.height ~= nil and (was.x ~= 0 or was.y ~= cam.height or was.z ~= 0) then
+            if was.y ~= cam.height then
                 print(string.format("[CAMERA/FIRST_PERSON] entity %s: eye height %s (was %s)",
-                    tostring(e:id()), tostring(cam.height), tostring(was)))
+                    tostring(e:id()), tostring(cam.height), tostring(was.y)))
             end
-            e:patch({ ["camera/3d"] = { offset = { x = 0, y = cam.height, z = 0 } } })
+            e:get_mut("camera/3d").offset = { x = 0, y = cam.height, z = 0 }
         end
     end
 end):in_set("camera/first_person/aim"):before("camera/3d/aim")

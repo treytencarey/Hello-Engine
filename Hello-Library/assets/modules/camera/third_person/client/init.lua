@@ -109,30 +109,34 @@ end):in_set("camera/third_person/zoom")
 -- The eye orbits the carrier: `distance` back along the pitched look, then `height` up and
 -- `offset` to the side, all turned by the yaw. Written only once `camera/3d` exists: writing it earlier would put
 -- the base on the entity directly, and it would not leave with this mod.
+-- A switch of camera mod has both on the carrier for a frame or more, and the one leaving can
+-- write `camera/3d` after this, with nothing changing once it has gone. So an offset anyone
+-- changed is put back on the orbit, written only when it is elsewhere, so this write doesn't
+-- run it again.
 app:add_systems(Update, {
     Query[{
         ["or"] = {
-            changed = { "camera" },
-            added = { "camera/third_person", "camera/3d" },
+            changed = { "camera", "camera/3d" },
+            added = { "camera/third_person" },
         },
         with = { "camera", Mut["camera/3d"], "camera/third_person" },
     }],
 }, function(carriers)
     for _, e in ipairs(carriers:iter_mut()) do
         local cam = e:get("camera")
+        local c3d = e:get("camera/3d")
+        local was = c3d.offset or {}
         -- `camera` arrives as `{}` and gets its defaults when its own mod loads, which can
         -- be a frame later; one written over whole (a stand-in handing its look over) gets none
         -- until its fields come. Filling them is a change to `camera`, which runs this again.
         if cam.distance ~= nil and cam.height ~= nil and cam.offset ~= nil then
             local back = Quat.mul_vec3(Quat.from_rotation_x(cam.pitch),
                 { x = 0, y = 0, z = cam.distance })
-            e:patch({
-                ["camera/3d"] = {
-                    offset = Quat.mul_vec3(Quat.from_rotation_y(cam.yaw),
-                        Vec3.add(Vec3.add(back, cam.offset),
-                            { x = 0, y = cam.height, z = 0 })),
-                },
-            })
+            local orbit = Quat.mul_vec3(Quat.from_rotation_y(cam.yaw),
+                Vec3.add(Vec3.add(back, cam.offset), { x = 0, y = cam.height, z = 0 }))
+            if was.x ~= orbit.x or was.y ~= orbit.y or was.z ~= orbit.z then
+                e:get_mut("camera/3d").offset = { x = orbit.x, y = orbit.y, z = orbit.z }
+            end
         end
     end
 end):in_set("camera/third_person/aim")
