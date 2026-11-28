@@ -161,6 +161,9 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
                 bound = bound + 1
             end
         end
+        -- Until the crowd is bound, up to 15 s: on a loaded machine (a whole sweep) its mods take
+        -- longer than 3 s to load, and a read then found none bound.
+        if bound < 20 and clock < 15 then return end
         suite.assert_test("IG1_the_crowd_has_every_group_bound", bound == 20, "bound " .. bound)
         for _, leaver in ipairs(LEAVERS) do
             local game = leaver_row(world, leaver[1]):get("input/game") or {}
