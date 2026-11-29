@@ -315,15 +315,19 @@ app:add_systems(Update, { World, MeshRayCast, Res[Assets[StandardMaterial]], Res
         })
         step("free")
 
-    elseif phase == "free" and clock > 0.5 then
+    -- Until the mouse is given back, up to 5 s: the ray leaving the screen is a cast a few frames
+    -- on, slow on a slow machine (CI).
+    elseif phase == "free" and clock > 0.5 and (picking.is_mouse_enabled or clock > 5) then
         before_free.free = picking.is_mouse_enabled
+        before_free.hovered = #world:query({ with = { "pointer/hovered" } })
         commands:entity(player):insert({ ["input/mode"] = { mode = "input/game" } })
         step("held")
 
-    elseif phase == "held" and clock > 0.5 then
+    elseif phase == "held" and clock > 0.5 and (not picking.is_mouse_enabled or clock > 5) then
         T("WS11_the_window_s_mouse_moves_picking_only_while_the_ray_does_not",
             before_free.on_screen == false and before_free.free == true and picking.is_mouse_enabled == false,
-            string.format("on the screen %s, free %s, held %s", tostring(before_free.on_screen), tostring(before_free.free),
+            string.format("on the screen %s, free %s (%d hovered), held %s", tostring(before_free.on_screen),
+                tostring(before_free.free), before_free.hovered or -1,
                 tostring(picking.is_mouse_enabled)))
         phase = "done"
         suite.finish("PORTAL_CONSOLE_WINDOWED")

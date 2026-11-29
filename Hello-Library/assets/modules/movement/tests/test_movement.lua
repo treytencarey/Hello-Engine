@@ -142,7 +142,10 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         key("KeyW", "Released")
         step("one key")
 
-    elseif phase == "one key" and clock > 0.4 then
+    -- Until the turn to -z has finished, up to 3 s: V7c's opposite keys hold the facing where it
+    -- is, so one pressed mid-turn (a slow machine, CI) holds it part way.
+    elseif phase == "one key" and clock > 0.4 and (clock > 3
+        or math.abs(Quat.mul_vec3(placed(world, named(world, "me")).rotation, { x = 0, y = 0, z = 1 }).z + 1) < 0.05) then
         local v = named(world, "me"):get("Velocity3d").linvel
         -- right, turned a quarter left, is -z
         suite.assert_test("V7b_letting_go_of_one_key_walks_on_with_the_other",

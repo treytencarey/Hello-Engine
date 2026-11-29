@@ -128,7 +128,10 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
             step("opened")
         end
 
-    elseif phase == "opened" and slot(world, "folder") ~= nil and clock > 0.3 then
+    -- Each read waits for the layout it reads, up to 10 s: on a slow machine (CI) a row exists
+    -- frames before it is laid out, and the 40 rows before the content overflows.
+    elseif phase == "opened" and slot(world, "folder") ~= nil and clock > 0.3
+        and (slot(world, "folder"):get("ComputedNode").size.y > 0 or clock > 10) then
         local row = slot(world, "folder")
         local size = row:get("ComputedNode").size
         T("L1_a_row_has_a_size", size.x > 0 and size.y > 0, size.x .. " " .. size.y)
@@ -139,7 +142,8 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         click(commands, name_in(world, row):id())
         step("expanded")
 
-    elseif phase == "expanded" and slot(world, "folder/f40") ~= nil and clock > 0.3 then
+    elseif phase == "expanded" and slot(world, "folder/f40") ~= nil and clock > 0.3 and (clock > 10
+        or scroll(world):get("ComputedNode").content_size.y > scroll(world):get("ComputedNode").size.y) then
         T("C1_a_click_on_a_rows_text_reaches_the_row", true)
         T("L3_a_row_in_a_folder_is_indented", slot(world, "folder/f1"):get("Node").padding.left.Px > slot(world, "folder"):get("Node").padding.left.Px)
         local area = scroll(world):get("ComputedNode")
@@ -147,7 +151,7 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         wheel(commands, name_in(world, slot(world, "folder/f1")):id(), -3)
         step("wheeled")
 
-    elseif phase == "wheeled" and clock > 0.3 then
+    elseif phase == "wheeled" and clock > 0.3 and (scroll(world):get("ScrollPosition").y > 0 or clock > 10) then
         T("C2_the_wheel_over_a_row_reaches_the_scroll_area", scroll(world):get("ScrollPosition").y > 0, tostring(scroll(world):get("ScrollPosition").y))
         T("C3_a_row_can_be_hovered", slot(world, "folder"):has("Interaction"))
         mark.button = world:query({ with = { "sidebar/file_browser/button" } })[1]:id()

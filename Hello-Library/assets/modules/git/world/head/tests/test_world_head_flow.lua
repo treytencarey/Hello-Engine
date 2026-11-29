@@ -277,16 +277,25 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         if st.t < 1 then return end
         git(W, "rev-parse", "HEAD")
         after(function(text) st.tree = text:match("^(%x+)") end)
-        st.phase = "on_disk"
+        st.phase, st.t = "on_disk", 0
         return
     end
 
     if st.phase == "on_disk" then
-        T("J5_the_pull_moves_the_tree_and_the_stated_commit",
-            st.tree == st.c4 and read(W .. "/assets/f.txt") == "v4\n"
-                and seen.server_stated == st.c4 and seen.client_stated == st.c4,
-            string.format("the tree is on %s with f.txt %q; the server states %s, the player has %s; the player pushed %s",
-                tostring(st.tree), tostring(read(W .. "/assets/f.txt")), tostring(seen.server_stated),
+        -- Until the tree, its file and both statements agree, read again, up to 10 s: on CI one
+        -- of them had not yet when read once.
+        local agreed = st.tree == st.c4 and read(W .. "/assets/f.txt") == "v4\n"
+            and seen.server_stated == st.c4 and seen.client_stated == st.c4
+        if not agreed and st.t < 10 then
+            git(W, "rev-parse", "HEAD")
+            after(function(text) st.tree = text:match("^(%x+)") end)
+            return
+        end
+        -- The file's newline written as `\n`: a real one ended the line, and the runner, which
+        -- keeps only `[TEST]` lines, dropped what followed.
+        T("J5_the_pull_moves_the_tree_and_the_stated_commit", agreed,
+            string.format("the tree is on %s with f.txt \"%s\"; the server states %s, the player has %s; the player pushed %s",
+                tostring(st.tree), (tostring(read(W .. "/assets/f.txt")):gsub("\n", "\\n")), tostring(seen.server_stated),
                 tostring(seen.client_stated), tostring(st.c4)))
         T("J6_the_player_is_asked_again_and_told_nothing_more",
             tostring(seen["reply_" .. st.c4]):find("^same pushed=nil") ~= nil and seen.notices == 1 and seen.pulls == 1,

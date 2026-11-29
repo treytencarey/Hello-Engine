@@ -245,6 +245,11 @@ local steps, at, t, mark = {}, 1, 0, 0
 local state = {}
 local function step(ready, act) steps[#steps + 1] = { ready = ready, act = act } end
 local function after(seconds) return function() return t - mark > seconds end end
+-- At least `least` seconds, then until `cond` holds, up to `most`: on a slow machine (CI) a grab,
+-- a click, a camera or a placement lands frames after the time that is enough here.
+local function settled(least, most, cond)
+    return function(world) return t - mark > least and (t - mark > most or cond(world)) end
+end
 
 step(function(world)
     return container(world) ~= nil and laser(world) ~= nil and me(world) ~= nil
@@ -252,7 +257,7 @@ end, function(world, commands)
     commands:entity(me(world):id()):insert({ ["sidebar/open"] = {} })
 end)
 step(function(world)
-    return #panels(world) == 1 and t - mark > 0.8
+    return #panels(world) == 1 and t - mark > 0.8 and (container(world):get("UiTargetCamera") ~= nil or t - mark > 5)
 end, function(world)
     local c = container(world)
     local panel = panels(world)[1]
@@ -314,7 +319,7 @@ end, function(world)
     raw = { right_trigger = 1 }
 end)
 step(after(0.15), function() raw = {} end)
-step(after(0.4), function()
+step(settled(0.4, 3, function() return clicks.Primary == 1 end), function()
     T("VU5_the_trigger_clicks_the_button", clicks.Primary == 1, tostring(clicks.Primary))
     raw = { right_trigger = 1 }
 end)
@@ -324,13 +329,15 @@ step(after(0.4), function()
     T("VU6_and_its_release_no_left_click", clicks.Primary == 1, tostring(clicks.Primary))
     raw = { right_grip = 1 }
 end)
-step(after(0.3), function(world)
+step(settled(0.3, 3, function(world) return panels(world)[1]:has("vr/grabbable/held") end), function(world)
     local panel = panels(world)[1]
     T("VU7_the_grip_grabs_the_panel", panel:has("vr/grabbable/held"), why(world))
     state.before = global(world, panel).translation
     hand = { x = 0.2, y = 1.2, z = -0.3 }
 end)
-step(after(0.4), function(world)
+step(settled(0.4, 3, function(world)
+    return near(global(world, panels(world)[1]).translation, Vec3.add(state.before, { x = 0.2, y = 0, z = 0 }))
+end), function(world)
     local panel = panels(world)[1]
     local now = global(world, panel)
     T("VU7_it_follows_the_hand", near(now.translation, Vec3.add(state.before, { x = 0.2, y = 0, z = 0 })), show(now.translation))
@@ -339,7 +346,7 @@ step(after(0.4), function(world)
     T("VU7_facing_the_head", Vec3.dot(front, toward) > 0.99, show(front))
     raw = {}
 end)
-step(after(0.3), function(world, commands)
+step(settled(0.3, 3, function(world) return not panels(world)[1]:has("vr/grabbable/held") end), function(world, commands)
     T("VU8_letting_go_drops_it", not panels(world)[1]:has("vr/grabbable/held"), "")
     state.panel = panels(world)[1]:id()
     state.width = panels(world)[1]:get("vr/ui_panels/panel").width
@@ -371,7 +378,10 @@ end, function(world, commands)
         (h and string.format("hovered %.1f %.1f against %d %d", h.x, h.y, state.wide.x, state.wide.y) or "not hovered") .. "; " .. why(world))
     commands:entity(me(world):id()):remove("sidebar/open")
 end)
-step(after(0.5), function(world)
+step(settled(0.5, 3, function(world)
+    local panel = panels(world)[1]
+    return panel:get("Visibility") == "Hidden" and not panel:has("pointer/hovered") and laser(world):get("Visibility") == "Hidden"
+end), function(world)
     local panel = panels(world)[1]
     T("VU10_closing_hides_it", panel:get("Visibility") == "Hidden", tostring(panel:get("Visibility")))
     T("VU10_stops_its_camera", camera_of(world, panel):get("Camera").is_active == false, "")
@@ -382,14 +392,21 @@ end)
 step(after(0.3), function(world, commands)
     commands:entity(me(world):id()):insert({ ["sidebar/open"] = {} })
 end)
-step(after(0.5), function(world)
+step(settled(0.5, 3, function(world)
+    local panel = panels(world)[1]
+    return panel:get("Visibility") == "Visible" and near(global(world, panel).translation, { x = 1, y = 1.2, z = -0.87 })
+end), function(world)
     local panel = panels(world)[1]
     T("VU11_reopening_places_it_in_front_of_the_hand_again", panel:get("Visibility") == "Visible"
         and near(global(world, panel).translation, { x = 1, y = 1.2, z = -0.87 }), show(global(world, panel).translation))
     T("VU11_and_starts_its_camera", camera_of(world, panel):get("Camera").is_active == true, "")
     write_file_bytes(MOD_FILE, read_file_bytes(MOD_FILE))
 end)
-step(after(1.5), function(world, commands)
+step(settled(1.5, 5, function(world)
+    local list = panels(world)
+    local cam = list[1] and camera_of(world, list[1])
+    return #list == 1 and cam ~= nil and container(world):get("UiTargetCamera") == cam:id()
+end), function(world, commands)
     local list = panels(world)
     T("VU12_a_reload_rebuilds_one_panel", #list == 1 and list[1]:get("Visibility") == "Visible", tostring(#list))
     T("VU12_drawn_by_its_new_camera", list[1] ~= nil and container(world):get("UiTargetCamera") == camera_of(world, list[1]):id(), "")

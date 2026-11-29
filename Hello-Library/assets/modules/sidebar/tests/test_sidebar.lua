@@ -313,7 +313,10 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         write_file_bytes(SOURCE, read_file_bytes(SOURCE))
         step("reloading")
 
-    elseif phase == "reloading" and bar(world) and bar(world):id() ~= old_bar and clock > 0.5 then
+    -- The new bar's buttons are built a few frames after it: on a slow machine (CI) not within
+    -- half a second, so until both are there, up to 8 s.
+    elseif phase == "reloading" and bar(world) and bar(world):id() ~= old_bar and clock > 0.5
+        and (#icons(world) == 2 or clock > 8) then
         local list = icons(world)
         suite.assert_test("R14_a_sidebar_reload_rebuilds_it_open_with_new_buttons",
             #list == 2 and shown(container(world)) and #world:query({ with = { "sidebar/container" } }) == 1

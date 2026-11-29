@@ -71,7 +71,9 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
     clock = clock + (world:delta_time() or 0)
     local function step(next_phase) phase, clock = next_phase, 0 end
 
-    if phase == "spawned" and clock > 0.5 then
+    -- Until the sheet has loaded, up to 8 s: written at Startup, it loads in the background, and
+    -- on a slow machine (CI) not within half a second.
+    if phase == "spawned" and clock > 0.5 and (arrived > 0 or clock > 8) then
         local sprites = sprites_of(world, named(world, "one"))
         suite.assert_test("SW1a_each_character_gets_one_child_holding_its_sprite",
             #sprites == 1 and #sprites_of(world, named(world, "two")) == 1, "one has " .. #sprites)

@@ -96,7 +96,14 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
     local button = world:query({ with = { "sidebar/profiler/button" } })[1]
 
     if phase == "button" and button ~= nil and clock > 0.5 then
-        commands:entity(player):patch({ ["sidebar/open"] = {} })
+        -- Every system's row (89 here): ranked by cost, the 40 shown by default need not hold this
+        -- suite's own on every machine. A stuck phase says how many rows there were.
+        commands:entity(player):patch({ ["sidebar/open"] = {}, ["sidebar/profiler"] = { max_rows = 400 } })
+        step("opening")
+
+    -- The click once the sidebar is open: clicked in the frame it was asked open, the panel
+    -- sometimes never opened (CI, and once in a local sweep: no rows and no panel after 15 s).
+    elseif phase == "opening" and button ~= nil and world:get_entity(player):has("sidebar/open") and clock > 0.3 then
         click(commands, button:id())
         step("rows")
 
@@ -152,7 +159,10 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
     end
 
     if phase ~= "done" and clock > 15 then
-        T("W0_reached_" .. phase, false, "stuck in phase '" .. phase .. "'")
+        local more = world:query({ with = { "sidebar/profiler/more", "Text" } })[1]
+        T("W0_reached_" .. phase, false, string.format("stuck in phase '%s'; %d rows, own %s, more '%s'", phase,
+            #world:query({ with = { "sidebar/profiler/row" } }), tostring(own_row(world) ~= nil),
+            more and tostring(more:get("Text").text) or "-"))
         phase = "done"
         suite.finish("PROFILER_WINDOWED")
     end
