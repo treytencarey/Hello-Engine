@@ -8,10 +8,10 @@ Implements hello-plans:new-project-guide, tasks 1.x. The lead's go: 2026-11-29.
 ## 2. The guide
 
 - [x] 2.1 Write `agent-docs/new-project.md` to the outline in hello-plans:new-project-guide design D2. Each code block is a file as run in 1.1. The scope key is `github:<owner>/<name>:<branch>`, with owner and name in lower case. The `AGENTS.md` template takes `repo` from `git remote get-url origin`, never a fixed name. Done in 76b8114 (17 KB; code blocks checked byte for byte against the run files).
-- [ ] 2.2 `Hello/assets/host_this_folder.lua`: the launch line becomes `hello --script host_this_folder.lua --host`. Edited on disk, not committed: Hello/ is excluded by this machine's .git/info/exclude and the file was never tracked.
+- [x] 2.2 `Hello/assets/host_this_folder.lua`: the launch line becomes `hello --script host_this_folder.lua --host`. Done: the lead ruled 2026-11-30 to track it; force-added (Hello/ stays in .git/info/exclude).
 
 ## 3. Acceptance
 
 - [x] 3.1 Grep the guide for private repository names, plan ids, people's names and local paths: none. Done: the only hit is the owner handle in the Hello-Engine clone URL.
-- [ ] 3.2 Commit and push to `library-v3` (the owner's commit); `npm run knowledge -- status` in Hello-MCP shows the new head. Pushed 76b8114; the status check needs SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+- [x] 3.2 Commit and push to `library-v3` (the owner's commit); `npm run knowledge -- status` in Hello-MCP shows the new head. Done: pushed 76b8114; sync confirmed 2026-11-30, when a live get_standard call served library-v3 at 76b8114.
 - [ ] 3.3 After Hello-MCP deploys its pointer: in an empty scratch repository with an `origin`, a fresh agent told only "start a new Hello project" reads the guide (`npm run knowledge -- usage <owner/repo>` shows `get_document` with its path) and produces a world that meets the guide's "Done when".
