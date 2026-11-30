@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [map/default, map/default/sun]
+keywords: [level, scene, environment, ground]
 ---
 
 # map/default

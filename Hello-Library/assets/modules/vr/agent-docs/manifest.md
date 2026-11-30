@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [vr, vr/active]
+keywords: [headset, virtual reality, xr]
 ---
 
 # vr

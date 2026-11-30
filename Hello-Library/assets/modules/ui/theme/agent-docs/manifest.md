@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [ui/theme]
+keywords: [theme, colors, dark mode, style]
 ---
 
 # ui/theme

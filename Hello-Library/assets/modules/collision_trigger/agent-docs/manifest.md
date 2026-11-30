@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [collision_trigger]
+keywords: [trigger zone, enter area, overlap, volume]
 ---
 
 # collision_trigger

@@ -2,6 +2,7 @@
 depends_on: [core/net, core/permission, core/player/attest, player, input, vault/microphone, sidebar/people]
 conflicts_with: []
 exposes: [voip, voip/frame, voip/participant, voip/silence, voip/silence/applied, voip/silenced, voip/heard, voip/mic, voip/intent, voip/participant/local, voip/indicator, voip/control]
+keywords: [voice chat, microphone, talk]
 ---
 
 # voip

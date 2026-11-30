@@ -2,6 +2,7 @@
 depends_on: [ai/agent, ai/noisemaker]
 conflicts_with: []
 exposes: [ai/perception, ai/perception/target]
+keywords: [sight, hearing, detection, line of sight]
 ---
 
 # ai/perception

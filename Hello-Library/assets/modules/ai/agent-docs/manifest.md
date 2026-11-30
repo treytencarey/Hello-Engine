@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: []
+keywords: [enemies, enemy, npc, bots, monsters, creatures, patrol, chase, guards]
 ---
 
 # ai

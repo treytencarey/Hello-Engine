@@ -2,6 +2,7 @@
 depends_on: [cooldown, ui/style]
 conflicts_with: []
 exposes: [notification, notification/overlay, notification/fade, notification/alive]
+keywords: [toast, popup, alert, message]
 ---
 
 # notification

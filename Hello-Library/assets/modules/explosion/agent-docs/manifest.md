@@ -2,6 +2,7 @@
 depends_on: [cooldown]
 conflicts_with: []
 exposes: [explosion, explosion/burning]
+keywords: [blast, area damage]
 ---
 
 # explosion

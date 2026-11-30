@@ -2,6 +2,7 @@
 depends_on: [input, cooldown]
 conflicts_with: []
 exposes: [abilities, abilities/<name>/cooling]
+keywords: [skills, spells, powers, weapons, attack]
 ---
 
 # abilities

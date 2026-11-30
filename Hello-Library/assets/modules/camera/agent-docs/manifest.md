@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [camera]
+keywords: [view, viewpoint]
 ---
 
 # camera

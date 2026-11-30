@@ -2,6 +2,7 @@
 depends_on: [input, vr/input, pointer]
 conflicts_with: []
 exposes: [vr/grabbable, vr/grabbable/target, vr/grabbable/held]
+keywords: [grab, pick up, hands]
 ---
 
 # vr/grabbable

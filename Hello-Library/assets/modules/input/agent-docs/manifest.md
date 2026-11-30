@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [input, input/held, input/actions]
+keywords: [controls, keybinds, keyboard, mouse, gamepad, controller]
 ---
 
 # input

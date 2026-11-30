@@ -2,6 +2,7 @@
 depends_on: [collision_trigger, placement, cooldown, core/net, core/net/peer, core/world/flip, player/spawner/standin]
 conflicts_with: []
 exposes: [scope/portal, scope/portal/hosted, scope/portal/locked, scope/portal/cooling, scope/portal/from, scope/portal/return, scope/portal/returns]
+keywords: [teleport, portal, travel between worlds, door]
 ---
 
 # scope/portal

@@ -2,6 +2,7 @@
 depends_on: [camera/3d, input]
 conflicts_with: [camera/first_person, camera/2d, camera/vr]
 exposes: [camera/third_person]
+keywords: [third person, over the shoulder, orbit camera, follow camera]
 ---
 
 # camera/third_person

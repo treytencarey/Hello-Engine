@@ -2,6 +2,7 @@
 depends_on: [player, core/net/peer]
 conflicts_with: []
 exposes: [player/spawner, player/spawner/point, player/spawner/player, player/spawner/players, player/spawner/look]
+keywords: [spawn, spawn point]
 ---
 
 # player/spawner

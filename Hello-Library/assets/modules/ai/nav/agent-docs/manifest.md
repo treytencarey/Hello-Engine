@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [ai/nav, ai/nav/request, ai/nav/path, ai/nav/serving, ai/nav/search, ai/nav/region, ai/nav/link, ai/nav/graph]
+keywords: [pathfinding, navmesh, navigation]
 ---
 
 # ai/nav

@@ -2,6 +2,7 @@
 depends_on: [input, ui/style]
 conflicts_with: []
 exposes: [sidebar, sidebar/open, sidebar/button, sidebar/button/open, sidebar/container, sidebar/bar]
+keywords: [menu, panel, toolbar, side menu]
 ---
 
 # sidebar

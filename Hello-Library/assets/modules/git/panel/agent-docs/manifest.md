@@ -2,6 +2,7 @@
 depends_on: [sidebar, sidebar/panel, ui/style, vault/github, vault/open_url, core/world/flip, core/world/unload, core/world, core/registry, git/world/head, placement, scope/portal, core/net, core/permission]
 conflicts_with: []
 exposes: [git/panel, git/panel/state, git/panel/button, git/panel/view, git/panel/row, git/panel/request, git/panel/response]
+keywords: [version control, branches, commits, collaboration]
 ---
 
 # git/panel

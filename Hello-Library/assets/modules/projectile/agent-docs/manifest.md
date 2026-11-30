@@ -2,6 +2,7 @@
 depends_on: [cooldown]
 conflicts_with: []
 exposes: [projectile, projectile/flying, projectile/caster, projectile/casts]
+keywords: [bullet, shooting, missile, arrow, gun]
 ---
 
 # projectile

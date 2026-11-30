@@ -2,6 +2,7 @@
 depends_on: [input, core/net]
 conflicts_with: []
 exposes: [placement]
+keywords: [place, build, drag to position]
 ---
 
 # placement

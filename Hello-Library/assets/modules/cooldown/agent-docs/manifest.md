@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [cooldown, cooldown/left]
+keywords: [timer, delay, countdown, every n seconds]
 ---
 
 # cooldown

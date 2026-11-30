@@ -2,6 +2,7 @@
 depends_on: [player, player/spawner, sidebar/menu]
 conflicts_with: []
 exposes: [player/respawn, player/respawn/item]
+keywords: [respawn, death, revive]
 ---
 
 # player/respawn

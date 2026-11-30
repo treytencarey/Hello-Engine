@@ -314,7 +314,7 @@ return {
 
 ## Docs
 
-- Every mod has `agent-docs/manifest.md`: front matter (`depends_on`, `conflicts_with`, `exposes`), then sections Components, Systems (a table of schedule, set and purpose), Use (short examples) and Notes. It describes the mod as it is now, and changes with the code. It holds no target and no "Today differs" note: what a mod is to become lives in its design and the engine's reference, and the manifest changes when the code does.
+- Every mod has `agent-docs/manifest.md`: front matter (`depends_on`, `conflicts_with`, `exposes`, and optionally `keywords`: the words people use for what the mod does, not its own name), then sections Components, Systems (a table of schedule, set and purpose), Use (short examples) and Notes. It describes the mod as it is now, and changes with the code. It holds no target and no "Today differs" note: what a mod is to become lives in its design and the engine's reference, and the manifest changes when the code does.
 
 ## Tests
 

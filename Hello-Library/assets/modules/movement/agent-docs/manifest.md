@@ -2,6 +2,7 @@
 depends_on: [input, camera]
 conflicts_with: []
 exposes: [movement, movement/grounded]
+keywords: [character controller, walk, run, jump, wasd]
 ---
 
 # movement

@@ -2,6 +2,7 @@
 depends_on: []
 conflicts_with: []
 exposes: [facing, facing/velocity, facing/camera]
+keywords: [rotation, turn, look direction]
 ---
 
 # facing

@@ -2,6 +2,7 @@
 depends_on: [input]
 conflicts_with: []
 exposes: [pointer, pointer/ray, pointer/target, pointer/hovered, pointer/press]
+keywords: [click, select, raycast, aim, hover, picking]
 ---
 
 # pointer

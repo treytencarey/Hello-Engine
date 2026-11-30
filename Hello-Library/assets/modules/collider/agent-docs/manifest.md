@@ -2,6 +2,7 @@
 depends_on: [core/mod_registry]
 conflicts_with: []
 exposes: [collider, collider/status]
+keywords: [hitbox, collision, physics, walls, solid]
 ---
 
 # collider

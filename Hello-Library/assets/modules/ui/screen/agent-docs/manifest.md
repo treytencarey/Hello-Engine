@@ -2,6 +2,7 @@
 depends_on: [pointer]
 conflicts_with: []
 exposes: [ui/screen, ui/screen/camera, ui/screen/root]
+keywords: [hud, overlay, screen ui]
 ---
 
 # ui/screen

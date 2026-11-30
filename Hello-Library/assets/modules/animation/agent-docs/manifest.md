@@ -2,6 +2,7 @@
 depends_on: [animation/clip]
 conflicts_with: []
 exposes: [animation, animation/action, animation/model, animation/playing]
+keywords: [animator, skeletal, clips, character animation]
 ---
 
 # animation
