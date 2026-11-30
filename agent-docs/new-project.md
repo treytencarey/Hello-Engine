@@ -1,32 +1,33 @@
 # Starting a Hello project
 
-How to start a new project on the current Hello engine and library: what the repository holds, how to run it on this machine, and when it is done. The rules for mods are in [mod-standard.md](mod-standard.md), the review in [mod-audit.md](mod-audit.md), and a world's boot contract in [new-world.md](new-world.md). This guide links them and restates none of them.
+How to start a new project on the current Hello engine and library: what the repository holds, how to run it through a Hello Gateway, and when it is done. The rules for mods are in [mod-standard.md](mod-standard.md), the review in [mod-audit.md](mod-audit.md), and a world's boot contract in [new-world.md](new-world.md). This guide links them and restates none of them.
 
 ## 1. What a project is
 
-A project is a repository of Lua mods that Hello hosts as a world. The world's `assets/` tree comes first and the engine library follows it, so a mod at a library mod's path shadows that mod. Shadow only on purpose, and say so in the mod's manifest.
+A project is a repository of Lua mods that Hello hosts as a world. Each branch you push is its own world, hosted on a Hello Gateway. The world's `assets/` tree comes first and the engine library follows it, so a mod at a library mod's path shadows that mod. Shadow only on purpose, and say so in the mod's manifest.
 
 ## 2. Before you start
 
 - The GitHub repository exists and is the checkout's `origin`. The `repo` argument on every Hello MCP call and the world's scope key both come from it (`git remote get-url origin`).
 - Hello MCP is connected (`list_repos` answers). If it isn't, stop and send the user to [AI Agents](https://helloengine.dev/docs/ai-agents).
-- The engine (`hello`) is installed from [helloengine.dev](https://helloengine.dev).
-- The engine library is on this disk. A local run starts the library from a folder: the installed engine ships none, and without one the world boots with no map and no player, and nothing says why. Clone Hello-Engine beside the project (`git clone https://github.com/treytencarey/Hello-Engine.git`, branch `main`), and set `HELLO_LIBRARY_ROOT` to its `Hello-Library` folder, relative to the project's `assets/`: `../../Hello-Engine/Hello-Library`. A full path on a different drive from the project fails the same way. With no variable set, the engine looks for `Hello-Library` beside the project.
+- The engine (`hello`) is installed, and the user can sign in to Hello and has linked GitHub from their profile ([Installation](https://helloengine.dev/docs/installation)).
+
+The project needs no copy of the engine library. The boot's `core/world/library/hello` (section 5) connects the world to the library its Gateway serves.
 
 ## 3. The layout
 
 ```
-AGENTS.md                        the agent guide (section 8)
+AGENTS.md                        the agent guide (section 7)
 CLAUDE.md                        one line: read AGENTS.md
 .gitignore                       section 4
 assets/
-  host_this_folder.lua           hosts this folder as a local world and joins it
-  join_this_folder.lua           a second local player
   modules/world/boot/            the world's boot: server/ and client/ halves, agent-docs/
   modules/<mod>/                 each mod: client/, server/, shared/, tests/, agent-docs/
+  host_this_folder.lua           optional: a local run, to test library changes (section 10)
+  join_this_folder.lua           optional: a second local player (section 10)
 ```
 
-`--script` paths are relative to `assets/`. The standard's rules apply to everything under `assets/modules/`. The two entry scripts are not mods.
+`--script` paths are relative to `assets/`. The standard's rules apply to everything under `assets/modules/`. Entry scripts are not mods.
 
 ## 4. `.gitignore`
 
@@ -55,124 +56,9 @@ hello.exe
 - `hello.exe`, `*.pdb` and the three `/assets/...` engine folders: a copied engine and the files copied in beside it, to launch from the checkout. Engine files, not world content.
 - `/assets/modules/test_fixtures/`: fixtures suites generate at run time.
 
-## 5. The local entry scripts
+## 5. The boot
 
-The local way in, for development: it hosts this folder as a world and joins it, and contacts no Gateway or registry. Both files go in `assets/` as written, with your scope key.
-
-The scope key is `github:<owner>/<name>:<branch>`. Owner and name come from `origin`, in lower case, and the branch keeps its case. `https://github.com/Acme/Space-Game.git` on `main` is `github:acme/space-game:main`.
-
-`assets/host_this_folder.lua`:
-
-```lua
--- The process entry for a local run, for development. It does what the engine's `core/main.lua`
--- does, but spawns no Gateway: it hosts this folder as a world and joins it, so nothing contacts a
--- Gateway or the registry. This folder's own `world/boot` runs in that world as usual. For
--- multiplayer beyond this machine, host a pushed branch through a Hello Gateway instead.
---
--- From the repository root:
---   hello --script host_this_folder.lua --host
-
-require("modules/core/init.lua")
-require("modules/core/root_setup.lua")
-
--- github:<owner>/<name>:<branch>, owner and name in lower case, from `git remote get-url origin`.
-local SCOPE_KEY = "github:example-owner/my-world:main"
-
--- The world, and what puts a world on screen, as the engine's boot does: the compositor claim, the
--- active world, and history (which names the active world).
-app:add_systems(Startup, { Commands }, function(commands)
-    commands:spawn({
-        ["core/world/instance"] = {
-            mode = "server",
-            scope_key = SCOPE_KEY,
-            asset_root = "",
-        },
-        ["core/script/owner"] = false,
-        ["core/net/sync"] = false,
-    })
-    commands:spawn({ ["core/compositor/active"] = {}, WorldShared = {} })
-    commands:spawn({ ["core/world/active"] = {}, WorldShared = {} })
-    commands:spawn({ ["core/world/history"] = {}, ["core/script/owner"] = false, ["core/net/sync"] = false })
-end)
-
--- Join once the hosted world is ready.
-app:add_systems(Update, {
-    Query[{ with = { "core/world/status" } }],
-    Query[{ with = { "core/world/instance" } }],
-    Commands,
-}, function(statuses, pins, commands)
-    for _, p in ipairs(pins:iter()) do
-        if p:get("core/world/instance").mode == "client" then return end
-    end
-    for _, s in ipairs(statuses:iter()) do
-        local row = s:get("core/world/status")
-        if row.scope_key == SCOPE_KEY and row.mode == "server" and row.status == "ready" and row.port then
-            local ip = (row.ports and row.ports.ip) or "127.0.0.1"
-            commands:spawn({
-                ["core/world/scope/home"] = { scope_key = SCOPE_KEY, home = "" },
-                WorldShared = {},
-                ["core/script/owner"] = false,
-                ["core/net/sync"] = false,
-            })
-            commands:spawn({
-                ["core/world/instance"] = {
-                    mode = "client",
-                    scope_key = SCOPE_KEY,
-                    endpoint = ip .. ":" .. tostring(row.port),
-                    ip = ip,
-                    port = row.port,
-                },
-                ["core/script/owner"] = false,
-                ["core/net/sync"] = false,
-            })
-            print("[HOST_THIS_FOLDER] joining " .. SCOPE_KEY .. " at " .. ip .. ":" .. tostring(row.port))
-            return
-        end
-    end
-end)
-```
-
-`assets/join_this_folder.lua`:
-
-```lua
--- A second player on this machine: joins the world `host_this_folder.lua` hosts, as its own process
--- and window, for local multiplayer checks. It hosts nothing.
---
--- From the repository root, once the host is up (its log says
--- "[HOST_THIS_FOLDER] joining ... at 127.0.0.1:<port>"):
---   hello --script join_this_folder.lua
--- Another port than 5000: set HELLO_JOIN_PORT.
-
-require("modules/core/init.lua")
-require("modules/core/root_setup.lua")
-
--- The same key as host_this_folder.lua.
-local SCOPE_KEY = "github:example-owner/my-world:main"
-local IP = "127.0.0.1"
-local PORT = tonumber(get_env and get_env("HELLO_JOIN_PORT") or nil) or 5000
-
-app:add_systems(Startup, { Commands }, function(commands)
-    commands:spawn({ ["core/compositor/active"] = {}, WorldShared = {} })
-    commands:spawn({ ["core/world/active"] = {}, WorldShared = {} })
-    commands:spawn({ ["core/world/history"] = {}, ["core/script/owner"] = false, ["core/net/sync"] = false })
-    commands:spawn({
-        ["core/world/instance"] = {
-            mode = "client",
-            scope_key = SCOPE_KEY,
-            endpoint = IP .. ":" .. tostring(PORT),
-            ip = IP,
-            port = PORT,
-        },
-        ["core/script/owner"] = false,
-        ["core/net/sync"] = false,
-    })
-    print("[JOIN_THIS_FOLDER] joining " .. SCOPE_KEY .. " at " .. IP .. ":" .. tostring(PORT))
-end)
-```
-
-## 6. The boot
-
-The two halves spawn the engine library, the library's `map/default` (a flat ground with a spawn point), `player/spawner` (a player for each client, on that point) and the peer declarations. [new-world.md](new-world.md) says why each declaration matters and how to choose the lists.
+The two halves spawn the engine library (`core/world/library/hello`: through a Gateway, the library that Gateway serves; in a local run, a folder on disk, section 10), the library's `map/default` (a flat ground with a spawn point), `player/spawner` (a player for each client, on that point) and the peer declarations. [new-world.md](new-world.md) says why each declaration matters and how to choose the lists.
 
 `assets/modules/world/boot/server/init.lua`:
 
@@ -215,7 +101,7 @@ return { base = "git/world/served" }
 
 The boot is a mod: give it `agent-docs/manifest.md` too, naming what it spawns in `depends_on`.
 
-## 7. Your first mod
+## 6. Your first mod
 
 Before designing it, read the standard (`get_standard`). The rules that hold in every mod come first there. The mod's folder:
 
@@ -360,7 +246,7 @@ end):in_set("zz/spin_suite")
 
 Before calling the mod done, audit it with [mod-audit.md](mod-audit.md).
 
-## 8. `AGENTS.md`
+## 7. `AGENTS.md`
 
 Copy this as the project's `AGENTS.md`, with the first line about your project. `CLAUDE.md` is one line: `Read [AGENTS.md](AGENTS.md): it is this repository's agent guide.`
 
@@ -387,31 +273,159 @@ On every Hello MCP call, pass `repo` as the `owner/name` of `git remote get-url 
 
 ## Running it
 
-From the repository root:
-
-- `hello --script host_this_folder.lua --host` hosts and joins. It needs `HELLO_LIBRARY_ROOT` set to the engine library's folder, relative to `assets/`. `--script <path>` is two arguments, never `--script=<path>`.
-- A second player: `hello --script join_this_folder.lua`.
-- A suite: `hello --script modules/<mod>/tests/test_<name>.lua --host --headless`. Green is `ALL TESTS PASSED` and no Lua errors in `logs/`.
+- The world runs on a Hello Gateway: push the branch, start Hello, and in the GitHub panel choose this repository and branch, then Switch.
+- A suite, from the repository root: `hello --script modules/<mod>/tests/test_<name>.lua --host --headless`. Green is `ALL TESTS PASSED` and no Lua errors in `logs/`. `--script <path>` is two arguments, never `--script=<path>`.
+- Only to test changes to the engine library before they are published: `hello --script host_this_folder.lua --host`, with a Hello-Engine clone and `HELLO_LIBRARY_ROOT` (the new-project guide's local run).
 ````
 
-## 9. Running it and tests
+## 8. Running it
+
+A world runs on a Hello Gateway, from the branch as pushed. Nothing on this disk is needed but the engine.
+
+1. Commit and push the branch.
+2. Start Hello and sign in ([Installation](https://helloengine.dev/docs/installation)). Sign in to GitHub in the Accounts panel, so the GitHub panel's button shows.
+3. In the GitHub panel, under REPOSITORY, choose the repository. If it isn't listed, or the panel says the Hello Engine app isn't installed on it, choose "+ Add a repository…" (or Install) and give the app the repository.
+4. Choose the branch under BRANCH. Leave Folder empty: the world is the repository's top, where `assets/` is. Choose Switch.
+
+The Gateway checks the branch out and hosts it, the boot runs, and you arrive at the map's spawn point. The world's scope key is `github:<owner>/<name>:<branch>`: owner and name from `origin`, in lower case, and the branch as it is. `https://github.com/Acme/Space-Game.git` on `main` is `github:acme/space-game:main`.
+
+A second player joins from their own Hello: a collaborator on the repository chooses the same repository and branch and Switches, or uses "^" on the world's row under SESSIONS. Or invite them from inside the world, and they accept the invite's card.
+
+To run a change, push it, and Pull in the GitHub panel: the world takes the new commit.
+
+## 9. Tests
 
 From the repository root:
 
-- Host and join: `hello --script host_this_folder.lua --host`, with `HELLO_LIBRARY_ROOT` set (section 2). Write `--script <path>` as two arguments: with `--script=<path>` the script runs, but no mod loads, and nothing says so.
-- A second player, in another window, once the host logs `[HOST_THIS_FOLDER] joining ... at 127.0.0.1:5000`: `hello --script join_this_folder.lua`. Another port: set `HELLO_JOIN_PORT`. The second player gets the library from the host, so it needs no library of its own.
-- A suite: `hello --script modules/<mod>/tests/test_<name>.lua --host --headless`. A suite that needs a window says so in its first ten lines and runs without `--headless`.
+- A suite: `hello --script modules/<mod>/tests/test_<name>.lua --host --headless`. A suite that needs a window says so in its first ten lines and runs without `--headless`. Write `--script <path>` as two arguments: with `--script=<path>` the script runs, but no mod loads, and nothing says so.
 - Each run writes `logs/hello-<time>.log`. A suite is green only on its `ALL TESTS PASSED` line, with no Lua errors in the log.
+- A suite runs no Gateway. One that spawns `core/world/library/hello` needs the library on disk (section 10).
 
-## 10. Next
+## 10. Optional: a local run, to test library changes
+
+Through a Gateway, the world always has the published library. To try changes to the engine library before they are published, run the world on this machine instead, from a clone of the library. Nothing here is needed otherwise.
+
+- Clone Hello-Engine beside the project, at `main` (`git clone https://github.com/treytencarey/Hello-Engine.git`), and set `HELLO_LIBRARY_ROOT` to its `Hello-Library` folder, relative to the project's `assets/`: `../../Hello-Engine/Hello-Library`. With no variable set, the engine looks for `Hello-Library` beside the project. In a local run the library world serves that folder and nothing else: with no folder there, or a full path on a different drive from the project, the world boots with no map and no player, and nothing says why.
+- Add the two entry scripts below to `assets/`, with your scope key (section 8). They host this folder as a world and join it, and contact no Gateway or registry.
+- From the repository root: `hello --script host_this_folder.lua --host` hosts and joins. A second player, in another window, once the host logs `[HOST_THIS_FOLDER] joining ... at 127.0.0.1:5000`: `hello --script join_this_folder.lua`. Another port: set `HELLO_JOIN_PORT`. The second player gets the library from the host, so it needs no clone of its own.
+
+`assets/host_this_folder.lua`:
+
+```lua
+-- The process entry for a local run, for development. It does what the engine's `core/main.lua`
+-- does, but spawns no Gateway: it hosts this folder as a world and joins it, so nothing contacts a
+-- Gateway or the registry. This folder's own `world/boot` runs in that world as usual. For
+-- multiplayer beyond this machine, host a pushed branch through a Hello Gateway instead.
+--
+-- From the repository root:
+--   hello --script host_this_folder.lua --host
+
+require("modules/core/init.lua")
+require("modules/core/root_setup.lua")
+
+-- github:<owner>/<name>:<branch>, owner and name in lower case, from `git remote get-url origin`.
+local SCOPE_KEY = "github:example-owner/my-world:main"
+
+-- The world, and what puts a world on screen, as the engine's boot does: the compositor claim, the
+-- active world, and history (which names the active world).
+app:add_systems(Startup, { Commands }, function(commands)
+    commands:spawn({
+        ["core/world/instance"] = {
+            mode = "server",
+            scope_key = SCOPE_KEY,
+            asset_root = "",
+        },
+        ["core/script/owner"] = false,
+        ["core/net/sync"] = false,
+    })
+    commands:spawn({ ["core/compositor/active"] = {}, WorldShared = {} })
+    commands:spawn({ ["core/world/active"] = {}, WorldShared = {} })
+    commands:spawn({ ["core/world/history"] = {}, ["core/script/owner"] = false, ["core/net/sync"] = false })
+end)
+
+-- Join once the hosted world is ready.
+app:add_systems(Update, {
+    Query[{ with = { "core/world/status" } }],
+    Query[{ with = { "core/world/instance" } }],
+    Commands,
+}, function(statuses, pins, commands)
+    for _, p in ipairs(pins:iter()) do
+        if p:get("core/world/instance").mode == "client" then return end
+    end
+    for _, s in ipairs(statuses:iter()) do
+        local row = s:get("core/world/status")
+        if row.scope_key == SCOPE_KEY and row.mode == "server" and row.status == "ready" and row.port then
+            local ip = (row.ports and row.ports.ip) or "127.0.0.1"
+            commands:spawn({
+                ["core/world/scope/home"] = { scope_key = SCOPE_KEY, home = "" },
+                WorldShared = {},
+                ["core/script/owner"] = false,
+                ["core/net/sync"] = false,
+            })
+            commands:spawn({
+                ["core/world/instance"] = {
+                    mode = "client",
+                    scope_key = SCOPE_KEY,
+                    endpoint = ip .. ":" .. tostring(row.port),
+                    ip = ip,
+                    port = row.port,
+                },
+                ["core/script/owner"] = false,
+                ["core/net/sync"] = false,
+            })
+            print("[HOST_THIS_FOLDER] joining " .. SCOPE_KEY .. " at " .. ip .. ":" .. tostring(row.port))
+            return
+        end
+    end
+end)
+```
+
+`assets/join_this_folder.lua`:
+
+```lua
+-- A second player on this machine: joins the world `host_this_folder.lua` hosts, as its own process
+-- and window, for local multiplayer checks. It hosts nothing.
+--
+-- From the repository root, once the host is up (its log says
+-- "[HOST_THIS_FOLDER] joining ... at 127.0.0.1:<port>"):
+--   hello --script join_this_folder.lua
+-- Another port than 5000: set HELLO_JOIN_PORT.
+
+require("modules/core/init.lua")
+require("modules/core/root_setup.lua")
+
+-- The same key as host_this_folder.lua.
+local SCOPE_KEY = "github:example-owner/my-world:main"
+local IP = "127.0.0.1"
+local PORT = tonumber(get_env and get_env("HELLO_JOIN_PORT") or nil) or 5000
+
+app:add_systems(Startup, { Commands }, function(commands)
+    commands:spawn({ ["core/compositor/active"] = {}, WorldShared = {} })
+    commands:spawn({ ["core/world/active"] = {}, WorldShared = {} })
+    commands:spawn({ ["core/world/history"] = {}, ["core/script/owner"] = false, ["core/net/sync"] = false })
+    commands:spawn({
+        ["core/world/instance"] = {
+            mode = "client",
+            scope_key = SCOPE_KEY,
+            endpoint = IP .. ":" .. tostring(PORT),
+            ip = IP,
+            port = PORT,
+        },
+        ["core/script/owner"] = false,
+        ["core/net/sync"] = false,
+    })
+    print("[JOIN_THIS_FOLDER] joining " .. SCOPE_KEY .. " at " .. IP .. ":" .. tostring(PORT))
+end)
+```
+
+## 11. Next
 
 - Install the Hello Knowledge GitHub App on the repository, so its own `agent-docs/` and manifests are served to its agents ([AI Agents](https://helloengine.dev/docs/ai-agents)).
-- To let players beyond this machine in, host a pushed branch through a Hello Gateway ([Getting Started](https://helloengine.dev/docs/getting-started)).
 
-## 11. Done when
+## 12. Done when
 
-- `hello --script host_this_folder.lua --host` boots the world, and a player spawns on the map.
-- A second local player joins and sees the first.
-- Neither log has a Lua error.
+- Switching to the pushed branch through the Gateway boots the world, and a player spawns on the map.
+- A second player joins the same world and sees the first.
+- No run's log has a Lua error.
 - Every mod, the boot included, has a manifest matching its code.
 - Every mod passes [mod-audit.md](mod-audit.md).
