@@ -245,7 +245,7 @@ app:add_systems(Update, { World, Res[Time] }, function(world, time)
 end):in_set("zz/spin_suite")
 ```
 
-Before calling the mod done, audit it with [mod-audit.md](mod-audit.md).
+A mod is not done when it runs and its suite is green. It is done when it passes [mod-audit.md](mod-audit.md): run the audit on it, and fix what the audit finds.
 
 ## 7. `AGENTS.md`
 
@@ -263,7 +263,7 @@ The engine's standard, its Lua API and every core and library mod's documentatio
 On every Hello MCP call, pass `repo` as the `owner/name` of `git remote get-url origin`, and the current branch (`git branch --show-current`).
 
 - Before designing or changing a mod: `get_standard`.
-- Before calling the work done: audit each changed mod with `agent-docs/mod-audit.md` (`get_document`).
+- A new or changed mod is done only when it passes `agent-docs/mod-audit.md` (`get_document`): run the audit on each one and fix what it finds. A mod that runs with a green suite is not done until then, and checking the rules from memory is not the audit.
 - A library mod: `get_mod`. Load order and dependencies: `resolve_mods`. Which mod provides a component: `find_providers`.
 
 ## This repository
@@ -276,6 +276,7 @@ On every Hello MCP call, pass `repo` as the `owner/name` of `git remote get-url 
 
 - The world runs on a Hello Gateway: push the branch, start Hello, and in the GitHub panel choose this repository and branch, then Switch.
 - A suite, from the repository root: `hello --script modules/<mod>/tests/test_<name>.lua --host --headless`. Green is `ALL TESTS PASSED` and no Lua errors in `logs/`. `--script <path>` is two arguments, never `--script=<path>`.
+- A suite of a mod that uses library mods puts the library on its ladder with a `core/library` rung at a Hello-Engine clone, set by `HELLO_LIBRARY_ROOT` (the new-project guide's section 9).
 - Only to test changes to the engine library before they are published: `hello --script host_this_folder.lua --host`, with a Hello-Engine clone and `HELLO_LIBRARY_ROOT` (the new-project guide's local run).
 ````
 
@@ -300,14 +301,26 @@ From the repository root:
 
 - A suite: `hello --script modules/<mod>/tests/test_<name>.lua --host --headless`. A suite that needs a window says so in its first ten lines and runs without `--headless`. Write `--script <path>` as two arguments: with `--script=<path>` the script runs, but no mod loads, and nothing says so.
 - Each run writes `logs/hello-<time>.log`. A suite is green only on its `ALL TESTS PASSED` line, with no Lua errors in the log.
-- A suite runs no Gateway. One that spawns `core/world/library/hello` needs the library on disk (section 10).
+A suite runs on this machine, with no Gateway and no world boot, so nothing gives it the library. `spin` needs none. A mod that uses library mods (a `hitbox` built on `collision_trigger`, say) needs the library on disk, a Hello-Engine clone (section 10), and its suite puts it on the mod ladder: in its `Startup`, before anything that uses a library mod, it spawns a `core/library` rung at that folder.
 
-## 10. Optional: a local run, to test library changes
+```lua
+-- The engine library on this disk, relative to assets/: a Hello-Engine clone beside the project.
+local LIBRARY = (get_env and get_env("HELLO_LIBRARY_ROOT")) or "../../Hello-Engine/Hello-Library"
 
-Through a Gateway, the world always has the published library. To try changes to the engine library before they are published, run the world on this machine instead, from a clone of the library. Nothing here is needed otherwise.
+app:add_systems(Startup, { Commands }, function(commands)
+    commands:spawn({ ["core/library"] = { root = LIBRARY, order = 1 }, ["core/net/sync"] = false })
+    -- ... the suite's own entities
+end)
+```
+
+A suite reads the environment because it is an entry script, not a mod. Don't spawn `core/world/library/hello` in a suite: that declares a library world, and a bare suite never starts one, so no library mod arrives.
+
+## 10. A library clone on this disk: suites and local runs
+
+Through a Gateway, the world always has the published library, and running the project needs no clone. Two things need the library on this disk: a suite of a mod that uses library mods (section 9), and a local run, to try changes to the engine library before they are published.
 
 - Clone Hello-Engine beside the project, at `main` (`git clone https://github.com/treytencarey/Hello-Engine.git`), and set `HELLO_LIBRARY_ROOT` to its `Hello-Library` folder, relative to the project's `assets/`: `../../Hello-Engine/Hello-Library`. With no variable set, the engine looks for `Hello-Library` beside the project. In a local run the library world serves that folder and nothing else: with no folder there, or a full path on a different drive from the project, the world boots with no map and no player, and nothing says why.
-- Add the two entry scripts below to `assets/`, with your scope key (section 8). They host this folder as a world and join it, and contact no Gateway or registry.
+- For a local run, add the two entry scripts below to `assets/`, with your scope key (section 8). They host this folder as a world and join it, and contact no Gateway or registry.
 - From the repository root: `hello --script host_this_folder.lua --host` hosts and joins. A second player, in another window, once the host logs `[HOST_THIS_FOLDER] joining ... at 127.0.0.1:5000`: `hello --script join_this_folder.lua`. Another port: set `HELLO_JOIN_PORT`. The second player gets the library from the host, so it needs no clone of its own.
 
 `assets/host_this_folder.lua`:
@@ -429,4 +442,4 @@ end)
 - A second player joins the same world and sees the first.
 - No run's log has a Lua error.
 - Every mod, the boot included, has a manifest matching its code.
-- Every mod passes [mod-audit.md](mod-audit.md).
+- Every new or changed mod passes [mod-audit.md](mod-audit.md): the audit was run on it and what it found is fixed. Running, and a green suite, do not make a mod done.
