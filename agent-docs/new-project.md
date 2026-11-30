@@ -11,6 +11,7 @@ A project is a repository of Lua mods that Hello hosts as a world. Each branch y
 - The GitHub repository exists and is the checkout's `origin`. The `repo` argument on every Hello MCP call and the world's scope key both come from it (`git remote get-url origin`).
 - Hello MCP is connected (`list_repos` answers). If it isn't, stop and send the user to [AI Agents](https://helloengine.dev/docs/ai-agents).
 - The engine (`hello`) is installed, and the user can sign in to Hello and has linked GitHub from their profile ([Installation](https://helloengine.dev/docs/installation)).
+- The Hello Engine GitHub App is installed on the repository. It gives the Gateway deploy access, so the Gateway can check a branch out and host it; without the app the repository has no world. The same app serves the repository's own `agent-docs/` and manifests to its agents through Hello MCP ([AI Agents](https://helloengine.dev/docs/ai-agents)). Install it from GitHub, or from Hello's GitHub panel (section 8).
 
 The project needs no copy of the engine library. The boot's `core/world/library/hello` (section 5) connects the world to the library its Gateway serves.
 
@@ -284,7 +285,7 @@ A world runs on a Hello Gateway, from the branch as pushed. Nothing on this disk
 
 1. Commit and push the branch.
 2. Start Hello and sign in ([Installation](https://helloengine.dev/docs/installation)). Sign in to GitHub in the Accounts panel, so the GitHub panel's button shows.
-3. In the GitHub panel, under REPOSITORY, choose the repository. If it isn't listed, or the panel says the Hello Engine app isn't installed on it, choose "+ Add a repository…" (or Install) and give the app the repository.
+3. In the GitHub panel, under REPOSITORY, choose the repository. If it isn't listed, or the panel says the Hello Engine app isn't installed on it, the app has no access to it yet (section 2): choose "+ Add a repository…" (or Install) and give the app the repository.
 4. Choose the branch under BRANCH. Leave Folder empty: the world is the repository's top, where `assets/` is. Choose Switch.
 
 The Gateway checks the branch out and hosts it, the boot runs, and you arrive at the map's spawn point. The world's scope key is `github:<owner>/<name>:<branch>`: owner and name from `origin`, in lower case, and the branch as it is. `https://github.com/Acme/Space-Game.git` on `main` is `github:acme/space-game:main`.
@@ -420,7 +421,7 @@ end)
 
 ## 11. Next
 
-- Install the Hello Knowledge GitHub App on the repository, so its own `agent-docs/` and manifests are served to its agents ([AI Agents](https://helloengine.dev/docs/ai-agents)).
+- Write the world's next mod the same way (section 6): read the standard first, give it a manifest and a suite, and audit it before calling it done.
 
 ## 12. Done when
 
