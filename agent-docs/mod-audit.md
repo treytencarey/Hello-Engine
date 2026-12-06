@@ -1,6 +1,6 @@
 # Auditing a mod
 
-How to check a mod against the mod standard, and how to rate what you find. The rules are in `mod-standard.md`; this page is the procedure. Use it before a mod moves into the library, after the engine or the standard changes, and when reviewing someone's mod.
+How to check a mod against the mod standard, and how to rate what you find. The rules are in `mod-standard.md`; this page is the procedure. Use it before a mod moves into the library, after the engine or the standard changes, and when reviewing someone's mod. For a whole codebase that was written as scripts, `mod-conversion.md` has the procedure.
 
 ## What you need
 
@@ -43,7 +43,8 @@ When two ratings fit, take the higher one.
    - component names as literals;
    - change detection rather than polling;
    - nothing stored that names an entity;
-   - no other mod's path required to call its API;
+   - no other mod's path required to call its API, or for the systems it adds when it loads;
+   - no check for an existing entity before a spawn, and no `["core/script/owner"] = false` except on an entity that must outlive its spawner;
    - no environment reads;
    - static defaults declared in the mod's return value (`defaults`, State), not filled by a `<mod>/init` system, which is only for a fill computed from the world or an engine component the mod adds;
    - a cleanup on a `removed` edge, or anything that edge sets off, writes into another mod's component only while what owns that component stays, read from a column it declares on the row: a write landing after the owner has gone brings the component back, a `null` patch included;
