@@ -37,6 +37,7 @@ app:add_systems(First, {
                     SceneRoot = asset_server:load(scene),
                     Transform = { translation = a.offset },
                     ["animation/clip"] = { clips = {}, speed = 1, ["repeat"] = true },
+                    ["animation/bounds"] = {},
                 }):insert({ ChildOf = e:id() })
             end
         end

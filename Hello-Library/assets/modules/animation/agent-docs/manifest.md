@@ -1,5 +1,5 @@
 ---
-depends_on: [animation/clip]
+depends_on: [animation/clip, animation/bounds]
 conflicts_with: []
 exposes: [animation, animation/action, animation/model, animation/playing]
 keywords: [animator, skeletal, clips, character animation]
@@ -30,6 +30,8 @@ A character's skeletal animation: its model, and the clip it plays for what it i
 - `animation/playing = { state, speed, angle }`: what the character plays now, written by the side that moves it, only when it changes. `angle` is where it moves against where it faces, in degrees clockwise, absent while it stands; a set of directions plays by it. When `animation` arrives on a character the server replicates, the server half lists it in the character's `core/net/sync` with its Transform's authority (`client` for a player, else `server`), on the reliable channel, and takes the entry off when `animation` goes from a character that stays. A character never replicated works out its own.
 - `animation/motion = { at }`: where the character was last frame, on the side that moves it. Never synced.
 - On each client, never synced: `animation/model = { scene }`: a child of the character holding the model's scene, and the scene's path. It carries `animation/clip`: every clip file the character's states name, each at its weight, those silent at 0, looping, at the state's speed. `animation/clip` builds the model's graph and plays it on the AnimationPlayer the scene spawned.
+
+- On each client, the model also carries `animation/bounds`, whose mod grows its skinned meshes' boxes so a posed body is not culled while part of it is in view.
 
   If `animation` is removed from an entity that stays, `mod_registry` takes these off and despawns the children.
 
@@ -65,4 +67,4 @@ commands:entity(character):patch({ ["animation/action"] = null })
 - A clip fading out that is wanted again is not restarted: `animation/clip` restarts only a clip whose weight came back from 0. The model lists every clip file at all times, so its graph is built once for its set of files.
 - Clips advance in a headless run too, but `test_animation_client.lua`, which reads them over time beside a reload, runs windowed. `test_animation_state.lua` (the state picked for bodies whose velocity reads still, and a character with no model) and `test_animation_play.lua` (what the character writes on its model: every clip, the fade, the speed, and no write at rest) run headless, and so does `test_animation_8d.lua` (a walk of eight directions: straight ahead, halfway between two, back and to the left; the run above 4 m/s, a walk just under it, and a character with no run clip). `test_animation_net.lua` runs over a real connection: another client's player and a server-moved character, each walking steadily, play one state on a third client for 10 s, with their angle, and so does that client's own player. All draw a fixture model in `tests/fixtures`: an animated node under an `Armature`, with no mesh (`Model-Walk8.gltf` holds eight clips of it, the directions).
 - A file still downloading gives a handle that fills in when it lands (core), so a character draws and plays once its files arrive, without a rebuild.
-- Not done yet: `vr/avatar` and `vr/calibration`, which use a character's model, are not in this library yet.
+- Culling: `animation/bounds`.
