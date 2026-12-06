@@ -5,9 +5,15 @@
 -- walks: where the head looks, or only the stick's turn.
 --
 -- camera/vr = {
---     height = <metres the tracking space sits above the player's origin>,
+--     height = <metres the tracking space sits above the player's origin: the body's floor, so the
+--               real floor is the virtual one; the default is where `animation`'s default offset
+--               puts an unscaled model's feet>,
 --     turn_speed = <radians per second at full stick>,
 --     movement_direction = "head" or "body",
+-- }
+--
+-- camera/vr/lift = {
+--     y = <metres more the tracking space is raised, on this client only: a seated player stands>,
 -- }
 --
 -- camera/vr/mirror = {}
@@ -108,7 +114,10 @@ app:add_systems(First, {
 end):in_set("camera/vr/teardown")
 
 -- Follows, so it polls. It runs before walking, which reads `camera.yaw` in this frame. The rig's
--- own yaw holds the stick's turn so far.
+-- own yaw holds the stick's turn so far. A player with no rig yet (new, crossed in, or back here)
+-- starts it from `camera.yaw`, which a crossing hands over with the door's turn: as is for "body";
+-- for "head", less the head's own turn, which the pose is before there is a rig, so it waits for
+-- the first pose.
 app:add_systems(Update, {
     Res[Time],
     Query[{
@@ -116,6 +125,7 @@ app:add_systems(Update, {
         optional = {
             "VmXrRig",
             "vr/input/pose",
+            "camera/vr/lift",
             "input/game/camera_vr/turn_left",
             "input/game/camera_vr/turn_right",
         },
@@ -131,20 +141,30 @@ app:add_systems(Update, {
             local left = e:get("input/game/camera_vr/turn_left")
             local right = e:get("input/game/camera_vr/turn_right")
             local stick = (right and right.value or 0) - (left and left.value or 0)
-            local yaw = (rig and rig.yaw or 0) - stick * vr.turn_speed * dt
-            local at = Vec3.add(e:get("Transform").translation, { x = 0, y = vr.height, z = 0 })
+            local pose = e:get("vr/input/pose")
+            local start = rig and rig.yaw
+            if start == nil then
+                start = e:get("camera").yaw or 0
+                if vr.movement_direction == "head" then
+                    if pose == nil then goto next_carrier end
+                    start = start - Quat.to_euler(pose.hmd_rotation, "YXZ")[1]
+                end
+            end
+            local yaw = start - stick * vr.turn_speed * dt
+            local lift = e:get("camera/vr/lift")
+            local at = Vec3.add(e:get("Transform").translation, { x = 0, y = vr.height + (lift and lift.y or 0), z = 0 })
             if rig == nil or rig.yaw ~= yaw or rig.translation.x ~= at.x or rig.translation.y ~= at.y or rig.translation.z ~= at.z then
                 commands:entity(e:id()):patch({ VmXrRig = { translation = at, yaw = yaw } })
             end
 
             local look = yaw
-            local pose = e:get("vr/input/pose")
             if vr.movement_direction == "head" and pose ~= nil then
                 look = Quat.to_euler(pose.hmd_rotation, "YXZ")[1]
             end
             if e:get("camera").yaw ~= look then
                 e:patch({ camera = { yaw = look } })
             end
+            ::next_carrier::
         end
     end
 end):in_set("camera/vr/rig"):before("movement/walk")

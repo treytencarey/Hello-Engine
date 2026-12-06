@@ -15,6 +15,10 @@
 --   CV10 removed together with `input`, its cleanup brings no binding back
 --   CV11 put back with the mod loading again, no old removal is taken for a new one: the rig, the
 --        binding and a mirror that is on
+--   CV12 a player handed a look (a crossing's `camera.yaw`) starts its rig from it, less the head's
+--        own turn: it faces where it was handed, with the head where it is
+--   CV13 ...and with `movement_direction = "body"`, the rig starts at the yaw as handed
+--   CV14 `camera/vr/lift` raises the rig by its `y`, and its removal lowers it again
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -94,8 +98,9 @@ end
 
 local function close(a, b) return math.abs(a - b) < 0.01 end
 
-local raw, pose = {}, nil
 local head = { x = 1, y = 1.5, z = -1 }
+-- A headset sends a pose every frame: a level head looking along -Z in tracking space.
+local raw, pose = {}, { hmd_position = head, hmd_rotation = { x = 0, y = 0, z = 0, w = 1 }, hmd_forward = { x = 0, y = 0, z = -1 } }
 local yaw_before = 0
 
 local steps, at, t, mark = {}, 1, 0, 0
@@ -107,7 +112,7 @@ step(function(world)
     return me ~= nil and me:has("VmXrRig") and me:has("input/game") and #mirrors_of(world, me) == 1
 end, function(world)
     local rig = carrier(world, "me"):get("VmXrRig")
-    suite.assert_test("CV1_the_rig_is_at_the_player_at_height", close(rig.translation.x, 4) and close(rig.translation.y, 0.5) and close(rig.translation.z, 2),
+    suite.assert_test("CV1_the_rig_is_at_the_player_at_height", close(rig.translation.x, 4) and close(rig.translation.y, 0.1) and close(rig.translation.z, 2),
         string.format("%.3f %.3f %.3f", rig.translation.x, rig.translation.y, rig.translation.z))
     raw = { right_stick_x = 1 }
 end)
@@ -206,12 +211,47 @@ step(after(0.5), function(world, commands)
     suite.assert_test("CV10_removed_with_input_no_binding_comes_back", not carrier(world, "together"):has("input/game"), "")
     commands:entity(me:id()):patch({ ["camera/vr"] = {} })
 end)
-step(after(1.0), function(world)
+step(after(1.0), function(world, commands)
     local me = carrier(world, "me")
     suite.assert_test("CV11_the_rig_is_back", me:has("VmXrRig"), "")
     suite.assert_test("CV11_the_binding_too", (me:get("input/game") or {}).camera_vr ~= nil, "")
     local mirrors = mirrors_of(world, me)
     suite.assert_test("CV11_and_one_mirror_that_is_on", #mirrors == 1 and mirrors[1]:get("Camera").is_active == true, tostring(#mirrors))
+    -- The head is still turned a quarter in tracking space.
+    for _, handed in ipairs({ { "handed_head", "head", 1.2 }, { "handed_body", "body", 0.7 } }) do
+        commands:spawn({
+            ["zz/carrier"] = { name = handed[1] },
+            ["camera/vr"] = { movement_direction = handed[2] },
+            camera = { yaw = handed[3] },
+            ["vr/input"] = {},
+            input = {},
+            ["core/net/owner"] = world_net,
+            ["core/net/sync"] = false,
+            Transform = { translation = { x = 120, y = 1, z = 2 } },
+        })
+    end
+end)
+step(after(0.5), function(world)
+    local h, b = carrier(world, "handed_head"), carrier(world, "handed_body")
+    local hr, br = h and h:get("VmXrRig"), b and b:get("VmXrRig")
+    suite.assert_test("CV12_a_handed_look_starts_the_rig_less_the_head_s_turn", hr ~= nil
+        and close(hr.yaw, 1.2 - math.pi / 2) and close(h:get("camera").yaw, 1.2),
+        hr and string.format("rig %.3f, camera %.3f", hr.yaw, h:get("camera").yaw) or "no rig")
+    suite.assert_test("CV13_body_starts_the_rig_at_the_handed_yaw", br ~= nil and close(br.yaw, 0.7),
+        br and string.format("rig %.3f", br.yaw) or "no rig")
+end)
+step(function() return true end, function(world, commands)
+    commands:entity(carrier(world, "me"):id()):insert({ ["camera/vr/lift"] = { y = 0.4 } })
+end)
+step(after(0.3), function(world, commands)
+    local me = carrier(world, "me")
+    local y = me:get("VmXrRig").translation.y
+    suite.assert_test("CV14_a_lift_raises_the_rig", close(y, 0.5), string.format("%.3f", y))
+    commands:entity(me:id()):remove("camera/vr/lift")
+end)
+step(after(0.3), function(world)
+    local y = carrier(world, "me"):get("VmXrRig").translation.y
+    suite.assert_test("CV14_and_its_removal_lowers_it", close(y, 0.1), string.format("%.3f", y))
 end)
 
 local done = false

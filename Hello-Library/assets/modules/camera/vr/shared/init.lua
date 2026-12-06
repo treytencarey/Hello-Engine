@@ -3,7 +3,7 @@ return {
     base = "camera",
     defaults = {
         ["camera/vr"] = {
-            height = -0.5,
+            height = -0.9,
             turn_speed = 2,
             movement_direction = "head",
         },

@@ -1,5 +1,6 @@
 -- A player in VR: this composer names the stack. It gives a player `vr`, which says when its
--- client is in VR, and swaps its camera and how it faces while that lasts. Until then it does
+-- client is in VR, and swaps its camera and how it faces, and gives it an avatar body that follows
+-- the headset and controllers (`vr/avatar`), while that lasts. Until then it does
 -- nothing, so a player with no headset keeps its desktop camera. The camera is synced, so the choice
 -- is the server's, and it costs one round trip in third person at the start.
 --
@@ -34,6 +35,7 @@ app:add_systems(First, {
         player:patch({
             ["camera/vr"] = {},
             ["facing/camera"] = {},
+            ["vr/avatar"] = {},
         })
         player:remove("facing/velocity")
     end
@@ -51,6 +53,7 @@ app:add_systems(First, {
     for _, e in ipairs(left:iter()) do
         local player = commands:entity(e:id())
         player:patch({ ["camera/third_person"] = {} })
+        player:remove("vr/avatar")
         if e:has("movement") then
             player:remove("facing/camera")
             player:patch({ ["facing/velocity"] = {} })
@@ -75,7 +78,7 @@ app:add_systems(First, {
     end
     for _, e in ipairs(parts:iter_many(gone)) do
         local player = commands:entity(e:id())
-        player:remove("vr")
+        player:remove("vr", "vr/avatar")
         if e:has("camera/vr") then
             if e:has("player") then
                 player:patch({ ["camera/third_person"] = {} })

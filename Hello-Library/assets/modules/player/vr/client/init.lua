@@ -22,6 +22,7 @@ app:add_systems(First, {
                 ["vr/pointer"] = {},
                 ["vr/grabbable"] = {},
                 ["vr/ui_panels"] = {},
+                ["vr/avatar/panel"] = {},
             })
         end
     end
@@ -43,7 +44,7 @@ app:add_systems(First, {
         gone[#gone + 1] = e:id()
     end
     for _, e in ipairs(parts:iter_many(gone)) do
-        commands:entity(e:id()):remove("vr/input", "vr/pointer", "vr/grabbable", "vr/ui_panels")
+        commands:entity(e:id()):remove("vr/input", "vr/pointer", "vr/grabbable", "vr/ui_panels", "vr/avatar/panel")
         if e:has("player") then commands:entity(e:id()):insert_if_new({ ["pointer/view"] = {} }) end
     end
 end):in_set("player/vr/local_removed")

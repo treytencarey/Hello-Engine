@@ -7,7 +7,8 @@
 --        camera and eye untouched, and no file of the stack asks for the host's `VrMode`
 --   PV2  a controller alone, with no pose, changes nothing
 --   PV3  the first pose: the client states `vr/active` and the server hears it
---   PV4  the camera swaps on both sides, across base levels: third person and its eye go, `camera` stays
+--   PV4  the camera swaps on both sides, across base levels: third person and its eye go, `camera` stays;
+--        the player has `vr/avatar` on both sides, and its pose reaches the server
 --   PV5  `camera/vr`'s tuning crosses whole; this client binds and has a rig and a mirror
 --   PV6  another player's copy gets none of it
 --   PV7  the head turns the camera, and standing, the body holds still
@@ -108,7 +109,7 @@ app:add_systems(Update, {
     ts.srv_ready = true
     local me = world:query({
         with = { "player", "core/net/owner" },
-        optional = { "player/vr", "vr", "vr/active", "camera", "camera/vr", "camera/3d", "camera/third_person", "movement", "facing/velocity", "facing/camera", "core/net/sync" },
+        optional = { "player/vr", "vr", "vr/active", "camera", "camera/vr", "camera/3d", "camera/third_person", "movement", "facing/velocity", "facing/camera", "core/net/sync", "vr/avatar", "vr/avatar/pose" },
     })[1]
     ts.s_player = me ~= nil
     if me ~= nil then
@@ -121,6 +122,8 @@ app:add_systems(Update, {
         ts.s_third = me:has("camera/third_person")
         ts.s_face = me:has("facing/camera") and "look" or me:has("facing/velocity") and "velocity" or nil
         ts.s_synced = (me:get("core/net/sync") or {})["vr/active"] ~= nil
+        ts.s_avatar = me:has("vr/avatar")
+        ts.s_avatar_pose = me:has("vr/avatar/pose")
         if ts.take_off_stack and me:has("player/vr") then
             commands:entity(me:id()):remove("player/vr")
             ts.take_off_stack = false
@@ -132,10 +135,11 @@ app:add_systems(Update, {
     end
     local q = world:query({
         with = { "zz/quitter" },
-        optional = { "player", "player/vr", "vr", "camera/vr", "camera/third_person", "movement" },
+        optional = { "player", "player/vr", "vr", "camera/vr", "camera/third_person", "movement", "vr/avatar" },
     })[1]
     if q ~= nil then
         ts.q_camera_vr = q:has("camera/vr")
+        ts.q_avatar = q:has("vr/avatar")
         ts.q_third = q:has("camera/third_person")
         ts.q_vr = q:has("vr")
         ts.q_stack = q:has("player/vr")
@@ -202,6 +206,7 @@ app:add_systems(Update, {
             "vr/pointer",
             "vr/grabbable",
             "vr/ui_panels",
+            "vr/avatar/panel",
             "camera",
             "camera/vr",
             "camera/3d",
@@ -210,6 +215,7 @@ app:add_systems(Update, {
             "facing/velocity",
             "facing/camera",
             "VmXrRig",
+            "vr/avatar",
             "input/game",
             "input/game/movement/forward",
             "Velocity3d",
@@ -228,12 +234,15 @@ app:add_systems(Update, {
         ts.c_vr_input = me:has("vr/input")
         ts.c_pose = me:has("vr/input/pose")
         ts.c_tools = me:has("vr/pointer") and me:has("vr/grabbable") and me:has("vr/ui_panels")
+            and me:has("vr/avatar/panel")
         ts.c_any_tool = me:has("vr/pointer") or me:has("vr/grabbable") or me:has("vr/ui_panels")
+            or me:has("vr/avatar/panel")
         ts.c_camera = me:has("camera")
         ts.c_camera_vr = me:has("camera/vr")
         ts.c_camera_3d = me:has("camera/3d")
         ts.c_third = me:has("camera/third_person")
         ts.c_rig = me:has("VmXrRig")
+        ts.c_avatar = me:has("vr/avatar")
         local game = me:get("input/game") or {}
         ts.c_bound_camera_vr = game.camera_vr ~= nil
         ts.c_bound_third = game.third_person ~= nil
@@ -313,6 +322,8 @@ local function on_the_desktop(tag)
     suite.assert_test(tag .. "_it_faces_where_it_goes", ts.c_face == "velocity" and ts.s_face == "velocity", tostring(ts.c_face))
     suite.assert_test(tag .. "_no_controllers", not ts.c_vr_input, "")
     suite.assert_test(tag .. "_no_tools", not ts.c_any_tool, "")
+    suite.assert_test(tag .. "_no_avatar", not ts.c_avatar and not ts.s_avatar and not ts.s_avatar_pose,
+        string.format("c %s, s %s, pose %s", tostring(ts.c_avatar), tostring(ts.s_avatar), tostring(ts.s_avatar_pose)))
 end
 
 -- What every side has in VR.
@@ -328,6 +339,9 @@ local function in_vr(tag)
     suite.assert_test(tag .. "_it_faces_the_look", ts.c_face == "look" and ts.s_face == "look", tostring(ts.c_face))
     suite.assert_test(tag .. "_controllers", ts.c_vr_input and ts.c_pose, "")
     suite.assert_test(tag .. "_and_the_tools", ts.c_tools, "")
+    suite.assert_test(tag .. "_an_avatar_on_both_sides", ts.c_avatar and ts.s_avatar,
+        string.format("c %s, s %s", tostring(ts.c_avatar), tostring(ts.s_avatar)))
+    suite.assert_test(tag .. "_its_pose_reaches_the_server", ts.s_avatar_pose, "")
 end
 
 step(function()
@@ -423,13 +437,14 @@ step(after(1.5), function()
     suite.assert_test("PV12_no_stack_no_vr_on_either_side", not ts.s_stack and not ts.s_vr and not ts.c_vr, "")
     suite.assert_test("PV12_no_vr_active_or_its_sync", not ts.c_active and not ts.s_active and not ts.s_synced and not ts.c_tracking, "")
     on_the_desktop("PV12")
-    suite.assert_test("PV13_a_quitter_is_in_vr_first", ts.q_camera_vr and ts.q_vr and not ts.q_third, "")
+    suite.assert_test("PV13_a_quitter_is_in_vr_first", ts.q_camera_vr and ts.q_vr and ts.q_avatar and not ts.q_third, "")
     ts.take_off_player = true
 end)
 step(after(1.0), function()
     suite.assert_test("PV13_no_vr_camera", not ts.q_camera_vr, "")
     suite.assert_test("PV13_no_desktop_camera_comes_back", not ts.q_third, "")
     suite.assert_test("PV13_no_stack_and_movement_stays_gone", not ts.q_vr and not ts.q_stack and not ts.q_movement, "")
+    suite.assert_test("PV13_and_no_avatar", not ts.q_avatar, "")
     ts.put_back_stack = true
 end)
 step(function() return ts.s_camera_vr and ts.c_camera_vr and ts.c_vr_input and ts.c_rig end, function() end)
