@@ -11,7 +11,7 @@ A flat ground to stand on, lit by a sun, with a spawn point on it. The map entit
 
 ## Components
 
-- `map/default = { size, color, sun }`: put on the map entity by the world's boot. Missing fields get defaults when it is added:
+- `map/default = { size, color, sun }`: put on the map entity by the world's boot. Missing fields get the mod's declared defaults whenever it is put on, also as it arrives on a client, so no system reads it unfilled:
 
   | Field | Meaning | Default |
   |-------|---------|---------|
@@ -28,8 +28,8 @@ A flat ground to stand on, lit by a sun, with a spawn point on it. The map entit
 
 | Schedule | Set | Purpose |
 |----------|-------|---------|
-| First (both) | `map/default/ground` | On a new or changed `map/default`: fill in missing fields (itself a change, so the box follows on the next run), or make the entity a fixed box of its size, with its collider |
-| First (both) | `map/default/ground` | On a new or changed `map/default` with its size: give the map entity a `Transform` if it has none, and spawn the spawn point on the centre of the box's top, or move it there |
+| First (both) | `map/default/ground` | On a new or changed `map/default`: make the entity a fixed box of its size, with its collider |
+| First (both) | `map/default/ground` | On a new or changed `map/default`: give the map entity a `Transform` if it has none, and spawn the spawn point on the centre of the box's top, or move it there |
 | First (both) | `map/default/removed` | When `map/default` is removed from an entity that stays, remove the body and despawn the spawn point |
 | First (client), after `map/default/ground` | `map/default/draw` | On a new or changed `map/default`, draw the box's mesh and material, and spawn the sun or relight it |
 | First (client) | `map/default/undraw` | When `map/default` is removed from an entity that stays, remove the mesh and material; the sun, marked `map/default/sun`, goes by `mod_registry` |

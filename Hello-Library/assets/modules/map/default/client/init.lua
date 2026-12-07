@@ -21,9 +21,6 @@ app:add_systems(First, {
 }, function(maps, suns, meshes, materials, commands)
     for _, e in ipairs(maps:iter()) do
         local m = e:get("map/default")
-        -- A client can see the map before its fields are filled (a server-authority map
-        -- arrives as the server sent it); the filled value comes as a later change.
-        if m.size == nil or m.color == nil or m.sun == nil then goto continue end
         commands:entity(e:id()):patch({
             Mesh3d = meshes:add(Cuboid.new(m.size.x, m.size.y, m.size.z)),
             ["MeshMaterial3d<StandardMaterial>"] = materials:add({
@@ -45,7 +42,6 @@ app:add_systems(First, {
             }):id()
             commands:entity(e:id()):add_child(light)
         end
-        ::continue::
     end
 end):in_set("map/default/draw"):after("map/default/ground")
 
