@@ -45,6 +45,7 @@ When two ratings fit, take the higher one.
    - nothing stored that names an entity;
    - no other mod's path required to call its API, or for the systems it adds when it loads;
    - no check for an existing entity before a spawn, and no `["core/script/owner"] = false` except on an entity that must outlive its spawner;
+   - no sub-component of the mod on an entity it did not spawn (a node of a loaded model, a mesh whose material it swaps): removing the mod's component from the parent despawns that entity. What the mod keeps about it is on the carrier, as entity values, and its changes to it are undone when its component is removed;
    - no environment reads;
    - static defaults declared in the mod's return value (`defaults`, State), not filled by a `<mod>/init` system, which is only for a fill computed from the world or an engine component the mod adds;
    - a cleanup on a `removed` edge, or anything that edge sets off, writes into another mod's component only while what owns that component stays, read from a column it declares on the row: a write landing after the owner has gone brings the component back, a `null` patch included;
