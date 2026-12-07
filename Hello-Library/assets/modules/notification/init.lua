@@ -23,6 +23,16 @@
 -- notification/alive: present while the timeout runs (a `cooldown` timer).
 
 local Time = require("bevy::time::Time")
+local On = require("bevy::ecs::prelude::On")
+local Add = require("bevy::ecs::prelude::Add")
+
+-- A card is a UI node from the moment `notification` is put on, so the extending mod can draw its
+-- content in the same frame: content spawned under an entity that becomes a node later lays out
+-- only one level deep, and anything below that, such as a row of buttons, stays 0 x 0. A card put
+-- on before this mod loaded gets its `Node` from the system below, a frame later.
+app:add_observer(On[Add]["notification"], { Commands }, function(event, commands)
+    commands:entity(event.entity):insert_if_new({ Node = {} })
+end)
 
 -- A new notification fills in its config and becomes a card under the overlay.
 app:add_systems(First, {

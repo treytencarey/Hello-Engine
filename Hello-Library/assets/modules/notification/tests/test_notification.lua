@@ -98,12 +98,25 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         }):id()
         commands:entity(note(world, "slow"):id()):add_child(text)
         notice(commands, "late", {})
+        -- Content drawn in the frame its card is spawned, a row with a button under it, as an
+        -- extending mod draws a card's actions.
+        local deep = notice(commands, "deep", {}):id()
+        local row = commands:spawn({ Node = { flex_direction = "Row" }, ChildOf = deep }):id()
+        commands:spawn({ ["zz/line"] = { name = "deep_button" }, Node = { width = { Px = 40 }, height = { Px = 26 } }, ChildOf = row })
         step("late")
 
     elseif phase == "late" and clock > 0.3 then
         suite.assert_test("N3b_a_later_notification_joins_the_same_overlay",
             overlays(world) == 1 and note(world, "late"):get("ChildOf") == overlay_id(world),
             "overlays=" .. overlays(world))
+        local button = world:query({ with = { "zz/line" }, optional = { "ComputedNode" } })
+        local size = nil
+        for _, t in ipairs(button) do
+            if t:get("zz/line").name == "deep_button" then size = t:get("ComputedNode") and t:get("ComputedNode").size end
+        end
+        suite.assert_test("N13_content_two_levels_under_a_new_card_lays_out",
+            size ~= nil and size.y > 0 and size.x > 0, size and string.format("%.1fx%.1f", size.x, size.y) or "no node")
+        commands:entity(note(world, "deep"):id()):despawn()
         commands:entity(note(world, "late"):id()):despawn()
         step("timing out")
 

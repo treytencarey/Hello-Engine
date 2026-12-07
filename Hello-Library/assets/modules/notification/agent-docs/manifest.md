@@ -16,12 +16,13 @@ A toast in the top-right corner, stacked with the others. Extend it with `return
 - `notification/fade = { elapsed, duration, height }` on your entity while it fades out.
 - `notification/alive`: on your entity while the timeout runs, as a `cooldown` timer.
 
-The base also gives your entity `Node`, `BorderRadius` and `ui/style`, and adds it to the overlay with Bevy's `add_child` in the same system's commands, so it is never a UI root. Moved under the overlay, it belongs to the notification mod.
+The base also gives your entity `Node` (empty as soon as `notification` is put on, so you can draw your content in that same frame, then filled in), `BorderRadius` and `ui/style`, and adds it to the overlay with Bevy's `add_child` in the same system's commands, so it is never a UI root. Moved under the overlay, it belongs to the notification mod.
 
 ## Systems
 
 | Schedule | Set | Purpose |
 |----------|-------|---------|
+| Observer, `Add` of `notification` | none | Give the entity an empty `Node` at once, so it is a UI node in the frame it is spawned and content drawn under it then lays out at every depth (content under an entity that becomes a node later lays out one level deep only). A card put on before this mod loaded gets it from `notification/card` |
 | First | `notification/card` | On an added `notification`, fill in missing config, make the entity a card under the overlay (made if needed, else the first row of a declared `notification/overlay` query; all notifications share it), start the timeout |
 | Update | `notification/dismiss` | When the timeout ends or `dismiss` is set, start the fade (once) |
 | Update, after `notification/dismiss` | `notification/fade` | Animation polls: shrink the card and fade every styled node in it, easing out; despawn your entity at the end |

@@ -171,14 +171,23 @@ end)
 -- `sidebar/invites/request`, with root's request under it; a debug one is answered here.
 -- A reload takes the rows this file spawned, and a card may outlive it under the overlay, so a
 -- new carrier edge (a reload, or the player's arrival) redraws every card.
+-- Drawn only once the card is a UI node: content under an entity that becomes a node later lays
+-- out one level deep only, and the buttons stayed 0 x 0. `notification` makes a card one as it is
+-- put on, except a card put on before that mod loaded, which becomes one a frame later: that
+-- edge draws it.
 app:add_systems(Update, {
     Query[{
-        changed = { "sidebar/invites/notification" },
+        ["or"] = {
+            changed = { "sidebar/invites/notification" },
+            added = { "Node" },
+        },
+        with = { "sidebar/invites/notification", "Node" },
+        without = { "notification/fade" },
         optional = { "Children" },
     }],
     Query[{ added = { "sidebar/invites" } }],
     Query[{
-        with = { "sidebar/invites/notification" },
+        with = { "sidebar/invites/notification", "Node" },
         optional = { "Children" },
     }],
     Query[{ with = { "sidebar/invites/notification/row" } }],
@@ -307,7 +316,14 @@ app:add_systems(Update, {
         end
     end
 end):in_set("sidebar/invites/render"):after("sidebar/invites"):run_if({
-    Query[{ changed = { "sidebar/invites/notification" } }],
+    Query[{
+        ["or"] = {
+            changed = { "sidebar/invites/notification" },
+            added = { "Node" },
+        },
+        with = { "sidebar/invites/notification", "Node" },
+        without = { "notification/fade" },
+    }],
     Query[{ added = { "sidebar/invites" } }],
 }, function(changed, arrived)
     return not changed:is_empty() or not arrived:is_empty()
