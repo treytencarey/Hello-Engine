@@ -6,7 +6,7 @@
 --
 --   PS1 `player/server` gives a player `git/panel`, which declares its own sync to the owner, and the
 --       request slot (client, owner) and the answer (server, owner) on the player's sync
---   PS2 a portal ask opens one portal, 3 m ahead of the asker, for the asker to place, owned by it on the net,
+--   PS2 a portal ask opens one portal, 3 m ahead of the asker's look, for the asker to place, owned by it on the net,
 --       with the sync every client needs; it is answered "opened"
 --   PS3 the owner taking its ask back takes the answer back
 --   PS4 an ask for this world's own scope opens nothing, answered "failed"
@@ -15,7 +15,7 @@
 --       open one
 --   PS7 taking `git/panel` off a carrier that stays takes the two sync entries this half added
 --   PS8 a reload of this half keeps the portals it opened: they are the world's, not the file's
---   PS9 a `drop_portal` ask opens a portal standing 3 m ahead of the asker (its back(), on the ground
+--   PS9 a `drop_portal` ask opens a portal standing 3 m ahead of the asker's look (on the ground
 --       plane), placed, its Transform the server's, answered with op `drop_portal`
 --   PS10 ...though the answer to a `portal` ask for the same target still stands
 require("modules/core/init.lua")
@@ -111,11 +111,13 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         for _, c in ipairs({ { "seven", 7, 4 }, { "eight", 8, -4 } }) do
             commands:spawn({
                 ["git/panel"] = {},
-                -- Turned a quarter about Y, so ahead (+Z turned) is +X.
+                -- Turned a quarter about Y, so its back() (+Z turned) is +X.
                 Transform = {
                     translation = { x = c[3], y = 1, z = 2 },
                     rotation = { x = 0, y = 0.70710678, z = 0, w = 0.70710678 },
                 },
+                -- Seven looks the other way: a quarter turn about Y applied to -Z is -X. The look wins.
+                camera = c[1] == "seven" and { yaw = math.pi / 2, pitch = 0 } or nil,
                 ["core/net/owner"] = conns[c[2]],
                 ["core/net/sync"] = {},
                 ["zz/carrier"] = { name = c[1] },
@@ -145,7 +147,7 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         T("PS2_a_portal_ask_opens_one_portal_to_the_target", #portals(world) == 1 and #mine == 1
             and p:get("scope/portal").target == OTHER and p:get("scope/portal/view").mode == "3d",
             tostring(#portals(world)))
-        T("PS2_3_m_ahead_of_the_asker_for_it_to_place", p ~= nil and p:has("placement") and math.abs(at.x - 7) < 0.01
+        T("PS2_3_m_ahead_of_the_asker_for_it_to_place", p ~= nil and p:has("placement") and math.abs(at.x - 1) < 0.01
             and math.abs(at.y - 1) < 0.01 and math.abs(at.z - 2) < 0.01, at and string.format("%.2f %.2f %.2f", at.x, at.y, at.z) or "")
         T("PS2_owned_by_the_asker_on_the_net", p ~= nil and p:get("core/net/owner") == conns[7], "")
         T("PS2_with_the_sync_every_client_needs",
@@ -169,7 +171,7 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         local sync = placed and placed:get("core/net/sync") or {}
         local said = answer_of(world, "seven")
         T("PS9_drop_portal_stands_a_portal_3_m_ahead_of_the_asker", placed ~= nil and #portals(world, 7) == 2
-            and math.abs(at.x - 7) < 0.01 and math.abs(at.y - 1) < 0.01 and math.abs(at.z - 2) < 0.01,
+            and math.abs(at.x - 1) < 0.01 and math.abs(at.y - 1) < 0.01 and math.abs(at.z - 2) < 0.01,
             at and string.format("%.2f %.2f %.2f", at.x, at.y, at.z) or "none")
         T("PS9_placed_its_transform_the_server_s", placed ~= nil and placed:get("scope/portal").target == OTHER
             and sync.placement == nil and sync.Transform and sync.Transform.authority == "server"

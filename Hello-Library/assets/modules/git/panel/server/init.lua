@@ -69,7 +69,7 @@ app:add_systems(Update, {
         changed = { "git/panel/request" },
         with = { "git/panel", "core/net/owner" },
         without = { "WorldMirror", "core/net/peer/mirror" },
-        optional = { "git/panel/response", "Transform" },
+        optional = { "git/panel/response", "Transform", "camera" },
     }],
     -- A return end has its portal's owner, and is not another portal of theirs.
     Query[{ with = { "scope/portal", "core/net/owner" }, without = { "scope/portal/return" } }],
@@ -114,12 +114,19 @@ app:add_systems(Update, {
                 print(string.format("[GIT/PANEL] %s's portal refused: %s", tostring(owner), why))
             else
                 held[owner] = (held[owner] or 0) + 1
-                -- Both stand 3 m ahead of the carrier, its back() (its rotation applied to +Z) on the
-                -- ground plane: a portal to place starts in view, and placed where it started it
-                -- holds nobody who asked for it.
+                -- Both stand 3 m ahead of the carrier on the ground plane: a portal to place starts in
+                -- view, and placed where it started it holds nobody who asked for it. A player's body
+                -- never turns, only its camera's yaw does, so the look decides where ahead is; a
+                -- carrier with no camera uses its rotation applied to +Z, its back().
                 local t = e:has("Transform") and e:get("Transform") or nil
                 local at = t and t.translation or { x = 0, y = 0, z = 0 }
-                local ahead = t and Quat.mul_vec3(t.rotation, { x = 0, y = 0, z = 1 }) or { x = 0, y = 0, z = 0 }
+                local camera = e:has("camera") and e:get("camera") or nil
+                local ahead = { x = 0, y = 0, z = 0 }
+                if camera ~= nil and camera.yaw ~= nil then
+                    ahead = Quat.mul_vec3(Quat.from_rotation_y(camera.yaw), { x = 0, y = 0, z = -1 })
+                elseif t ~= nil then
+                    ahead = Quat.mul_vec3(t.rotation, { x = 0, y = 0, z = 1 })
+                end
                 if op == "drop_portal" then
                     commands:spawn({
                         ["scope/portal"] = { target = target },
