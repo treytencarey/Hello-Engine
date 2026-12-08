@@ -41,13 +41,6 @@ local function without_label(path)
     return (tostring(path):gsub("#.*$", ""))
 end
 
--- A path as a load reports it: its asset source taken off (a failure can name it twice).
-local function sourceless(path)
-    local text, taken = tostring(path), 1
-    while taken > 0 do text, taken = text:gsub("^[%w_%-]+://", "") end
-    return text
-end
-
 --- The file a node's scene came from: the nearest `SceneRoot` at or above it, its path without its
 --- label. `scenes` is a query naming `SceneRoot`.
 local function scene_file(scenes, node)
@@ -120,11 +113,8 @@ app:add_systems(PostUpdate, {
         end
         if named and file == nil then
             local path = scene_file(scenes, e:id())
-            -- The scene's handle names where its load found the file, which `load` would resolve
-            -- again, against this mod's folder: a file on a landed library's rung (`../.hello/...`)
-            -- became `modules/animation/clip/.hello/...`. Bevy's `load_override` loads that path
-            -- as it is, the scene's own file.
-            if path ~= nil then file, differs = asset_server:load_override(path), true end
+            -- the scene's path is the one its load asked for, so the same file answers it here
+            if path ~= nil then file, differs = asset_server:load(path), true end
         elseif not named and file ~= nil then
             file, differs = nil, true
         end
@@ -134,23 +124,24 @@ app:add_systems(PostUpdate, {
     end
 end):in_set("animation/clip/source"):before("animation/clip/graph")
 
--- A file that does not load: said once, and its clips play nothing.
+-- A file that has not loaded: said once. Its clips play when it does (the loaded system): a file a
+-- library answers can fail its first read and fill a frame later.
 app:add_systems(First, {
     bevy.MessageReader[UntypedAssetLoadFailedEvent],
     Query[{ with = { "animation/clip/source" } }],
 }, function(failed, sources)
     for _, failure in ipairs(failed:read()) do
-        local path = without_label(sourceless(failure.path))
+        local path = without_label(failure.path)
         for _, e in ipairs(sources:iter()) do
             local source = e:get("animation/clip/source")
-            local named = source.file ~= nil and without_label(sourceless(source.file:path())) == path
+            local named = source.file ~= nil and without_label(source.file:path()) == path
             -- a clip's handle is a path value until its file loads: its path is its key
             for clip in pairs(source.clips or {}) do
-                named = named or without_label(sourceless(clip)) == path
+                named = named or without_label(clip) == path
             end
             if named and not unresolved_said[path] then
                 unresolved_said[path] = true
-                print(string.format("[ANIMATION/CLIP] '%s' did not load: the clips it holds play nothing", path))
+                print(string.format("[ANIMATION/CLIP] '%s' has not loaded: its clips play when it does", path))
             end
         end
     end

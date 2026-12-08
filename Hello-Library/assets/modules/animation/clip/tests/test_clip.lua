@@ -20,9 +20,11 @@
 --   CL14 a clip whose length is not known yet (its file still loading) goes to its end once it is
 --   CL15 a clip named by an animation of the node's scene's glTF plays it
 --   CL16 a clip named by an animation of a scene whose file does not exist asks for that file once:
---        nothing tries it again
---   CL17 a clip named by an animation of a scene whose file lies outside `assets/`, as a file on a
---        landed library's rung does, plays it
+--        its failures stop growing, nothing tries it again
+--   CL17 a clip named by an animation of a scene a library answers (a file only its folder holds,
+--        outside `assets/`) plays it, and the scene keeps the path its load asked for
+--   CL18 a clip named by an animation of a scene whose file failed to load plays it once the file is
+--        there and the path reloads
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -41,6 +43,17 @@ local JUMP = MODEL .. "-Jump.glb#Animation0"
 local MISSING = "modules/animation/clip/tests/fixtures/zz_missing.gltf"
 -- a file nothing else here loads, so its length is not known when it starts
 local LATE = MODEL .. "-Walk8.gltf#Animation3"
+-- the glTF whose one animation is named `zz_open`
+local NAMED = "modules/animation/clip/tests/fixtures/named.gltf"
+-- a library of the suite's own, its folder outside `assets/` as a landed library's is
+local LIB = "../.hello/zz-clip-lib"
+-- a copy of NAMED only the library's folder holds
+local LIB_NAMED = "modules/animation/clip/tests/zz_lib_named.gltf"
+-- a copy of NAMED written to the library's folder only after its first load failed
+local LATE_FILE = "modules/animation/clip/tests/zz_late.gltf"
+local function in_lib(path) return "assets/" .. LIB .. "/assets/" .. path end
+pcall(os.remove_dir, "assets/" .. LIB)
+write_file_bytes(in_lib(LIB_NAMED), read_file_bytes("assets/" .. NAMED))
 
 app:add_systems(Startup, { Res[AssetServer], Commands }, function(asset_server, commands)
     commands:spawn({ ["core/world/net"] = { mode = "client" }, ["core/net/sync"] = false })
@@ -53,18 +66,12 @@ app:add_systems(Startup, { Res[AssetServer], Commands }, function(asset_server, 
     -- a scene whose glTF names its one animation `zz_open`
     commands:spawn({
         ["zz/named"] = {},
-        SceneRoot = asset_server:load("modules/animation/clip/tests/fixtures/named.gltf#Scene0"),
+        SceneRoot = asset_server:load(NAMED .. "#Scene0"),
         Transform = { translation = { x = 5, y = 0, z = 0 } },
         ["animation/clip"] = { clips = { zz_open = 1 }, speed = 0 },
     })
-    -- the same glTF by a path that leaves `assets/`, as a landed library's rung hands one back
-    -- (`../.hello/...`): relative to this suite's folder, which the load resolves it against
-    commands:spawn({
-        ["zz/outside"] = {},
-        SceneRoot = asset_server:load("../../../../../assets/modules/animation/clip/tests/fixtures/named.gltf#Scene0"),
-        Transform = { translation = { x = 0, y = 0, z = 5 } },
-        ["animation/clip"] = { clips = { zz_open = 1 }, speed = 0 },
-    })
+    commands:spawn({ ["core/library"] = { root = LIB, order = 1 },
+        ["core/script/owner"] = false, ["core/net/sync"] = false })
     commands:spawn({
         ["zz/missing"] = {},
         SceneRoot = asset_server:load(MISSING .. "#Scene0"),
@@ -73,15 +80,46 @@ app:add_systems(Startup, { Res[AssetServer], Commands }, function(asset_server, 
     })
 end)
 
--- Every time the missing file is asked for and fails: the scene's own ask, and the clip's.
-local missing_failures = 0
+-- Every time the missing file is asked for and fails: the scene's own ask, and the clip's. And
+-- every time the late file does, before it is written.
+local missing_failures, late_failures = 0, 0
 app:add_systems(First, { bevy.MessageReader[UntypedAssetLoadFailedEvent] }, function(failed)
     for _, failure in ipairs(failed:read()) do
-        -- named with its asset source, maybe twice
-        local path = tostring(failure.path):gsub("#.*$", ""):gsub("^.*://", "")
+        local path = tostring(failure.path):gsub("#.*$", "")
         if path == MISSING then missing_failures = missing_failures + 1 end
+        if path == LATE_FILE then late_failures = late_failures + 1 end
     end
 end):in_set("zz/animation_clip_missing")
+
+-- CL17 and CL18's scenes, once the library is on the ladder (it is, a frame after its entity is
+-- spawned); then the late file, once its load has failed: written to the library's folder, where
+-- its path is answered, and the path reloaded.
+local lib_scenes = "waiting"
+app:add_systems(Update, { Query[{ with = { "core/library" } }], Res[AssetServer], Commands },
+    function(libraries, asset_server, commands)
+    if lib_scenes == "waiting" then
+        for _, e in ipairs(libraries:iter()) do
+            if e:get("core/library").root == LIB then lib_scenes = "loaded" end
+        end
+        if lib_scenes ~= "loaded" then return end
+        commands:spawn({
+            ["zz/outside"] = {},
+            SceneRoot = asset_server:load(LIB_NAMED .. "#Scene0"),
+            Transform = { translation = { x = 0, y = 0, z = 5 } },
+            ["animation/clip"] = { clips = { zz_open = 1 }, speed = 0 },
+        })
+        commands:spawn({
+            ["zz/late_file"] = {},
+            SceneRoot = asset_server:load(LATE_FILE .. "#Scene0"),
+            Transform = { translation = { x = 0, y = 0, z = -5 } },
+            ["animation/clip"] = { clips = { zz_open = 1 }, speed = 0 },
+        })
+    elseif lib_scenes == "loaded" and late_failures > 0 then
+        lib_scenes = "written"
+        write_file_bytes(in_lib(LATE_FILE), read_file_bytes("assets/" .. NAMED))
+        asset_server:reload(LATE_FILE)
+    end
+end):in_set("zz/animation_clip_library")
 
 local function node(world)
     return world:query({ with = { "zz/clip" }, optional = { "animation/clip", "animation/clip/graph" } })[1]
@@ -96,6 +134,7 @@ end
 local phase, clock = "loading", 0
 local nodes_before
 local seek_walk
+local missing_seen
 
 -- Where time would move a clip, the suite moves it.
 app:add_systems(PostUpdate, {
@@ -254,17 +293,38 @@ app:add_systems(Update, {
         local a = g and np and g.nodes.zz_open and np.AnimationPlayer:animation(g.nodes.zz_open) or nil
         T("CL15_a_clip_named_by_its_scene_s_gltf_plays_it", a ~= nil and a.weight == 1 and a.speed == 0,
             g and ("node " .. tostring(g.nodes.zz_open) .. ", " .. (a and "playing" or "not playing")) or "no graph")
-        local outside = world:query({ with = { "zz/outside", "SceneRoot" }, optional = { "animation/clip/graph" } })[1]
-        local og = outside and outside:get("animation/clip/graph")
-        local op = outside and players:iter_many(world:descendants(outside:id()))[1]
-        local o = og and op and og.nodes.zz_open and op.AnimationPlayer:animation(og.nodes.zz_open) or nil
-        T("CL17_a_clip_named_by_a_scene_whose_file_lies_outside_assets_plays_it",
-            o ~= nil and o.weight == 1 and tostring(outside:get("SceneRoot"):path()):sub(1, 3) == "../",
-            string.format("scene %s, %s", tostring(outside and outside:get("SceneRoot"):path()),
+        step("library")
+
+    elseif phase == "library" then
+        --- The `zz_open` clip the scene marked `marker` plays, its graph, and its scene's path.
+        local function named_clip(marker)
+            local root = world:query({ with = { marker, "SceneRoot" }, optional = { "animation/clip/graph" } })[1]
+            local g = root and root:get("animation/clip/graph")
+            local rp = root and players:iter_many(world:descendants(root:id()))[1]
+            local a = g and rp and g.nodes.zz_open and rp.AnimationPlayer:animation(g.nodes.zz_open) or nil
+            return a, g, root and tostring(root:get("SceneRoot"):path()) or "none"
+        end
+        local o, og, opath = named_clip("zz/outside")
+        local l, lg, lpath = named_clip("zz/late_file")
+        if not (o and l) and clock < 8 then return end
+        T("CL17_a_clip_named_by_a_scene_a_library_answers_plays_it",
+            o ~= nil and o.weight == 1 and opath == LIB_NAMED .. "#Scene0",
+            string.format("scene %s, %s", opath,
                 og and ("node " .. tostring(og.nodes.zz_open) .. ", " .. (o and "playing" or "not playing")) or "no graph"))
-        -- the suite has run for several seconds by now: a clip retrying each frame asks hundreds of times
-        T("CL16_a_scene_file_that_does_not_exist_is_asked_for_once", missing_failures >= 1 and missing_failures <= 2,
-            tostring(missing_failures) .. " failed loads")
+        T("CL18_a_clip_named_by_a_scene_whose_file_came_late_plays_it",
+            late_failures >= 1 and lib_scenes == "written" and l ~= nil and l.weight == 1 and lpath == LATE_FILE .. "#Scene0",
+            string.format("%d failed loads, %s, scene %s, %s", late_failures, lib_scenes, lpath,
+                lg and ("node " .. tostring(lg.nodes.zz_open) .. ", " .. (l and "playing" or "not playing")) or "no graph"))
+        missing_seen = missing_failures
+        step("settle")
+
+    elseif phase == "settle" and clock > 2 then
+        -- a missing file fails a fixed few times (the scene's load, the clip's, and core's reload once
+        -- it answers the path), then never again: a clip retrying each frame would ask hundreds of times
+        T("CL16_a_scene_file_that_does_not_exist_is_asked_for_once",
+            missing_failures >= 1 and missing_failures == missing_seen,
+            string.format("%d failed loads, %d two seconds later", missing_seen, missing_failures))
+        pcall(os.remove_dir, "assets/" .. LIB)
         phase = "done"
         suite.finish("ANIMATION_CLIP")
     end
