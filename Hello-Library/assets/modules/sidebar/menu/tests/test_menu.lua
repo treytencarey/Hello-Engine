@@ -182,7 +182,7 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         local data = b:get("sidebar/button")
         local bar = world:query({ with = { "sidebar/bar" } })[1]
         T("M1_the_menu_s_button_is_in_the_bar", bar ~= nil and b:get("ChildOf") == bar:id() and data.title == "Menu"
-            and data.order == 5 and data.icon == "icons/settings.png", tostring(data.title))
+            and data.order == 6 and data.icon == "icons/settings.png", tostring(data.title))
         T("M1_closed", not b:has("sidebar/button/open") and #views(world) == 0 and state_of(world).open == false)
         click(commands, b:id())
         step("opened")

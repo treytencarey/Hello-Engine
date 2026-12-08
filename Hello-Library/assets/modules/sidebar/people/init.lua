@@ -77,7 +77,7 @@ app:add_systems(Update, {
     for _, n in ipairs(own:iter()) do
         for _, _ in ipairs(carriers:iter_many(n:get("core/net/owns"))) do
             commands:spawn({
-                ["sidebar/button"] = { icon = "icons/friends.png", title = "People", order = 6 },
+                ["sidebar/button"] = { icon = "icons/friends.png", title = "People", order = 7 },
                 ["sidebar/people/button"] = {},
                 ChildOf = bar:id(),
             })

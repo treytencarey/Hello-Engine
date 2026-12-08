@@ -1,0 +1,6 @@
+- **One client-only file.** The panel only reads public routes, so it has no server half, syncs nothing and holds no key. It follows the sidebar panel form of `sidebar/file_browser/client/init.lua`.
+- **Asks through `core/http`.** Each ask is named after the component that receives its answer: `sidebar/marketplace/page`, `/record` and `/keywords`.
+- **The Site's address is a declared default** on the carrier, the production address. A world or suite overrides it through carrier defaults; the suite does.
+- **Addresses are built from typed values only:** a keyword from the `/keywords` answer, integer `offset` and `limit`, and the `repo`, `module_root` and `slug` of a listed row. Each is percent-encoded.
+- **Every mod is its own row.** Where two rows share a name, each shows its module folder.
+- **State lives on the carrier** (`sidebar/marketplace/state`), so the panel survives a hot reload as it was.

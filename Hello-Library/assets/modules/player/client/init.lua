@@ -54,6 +54,7 @@ app:add_systems(First, {
             input = {},
             ["input/mode"] = { mode = "input/game" },
             sidebar = {},
+            ["sidebar/marketplace"] = {},
             ["sidebar/profiler"] = {},
             ["sidebar/profile"] = {},
             ["sidebar/people"] = {},
@@ -219,8 +220,8 @@ app:add_systems(First, {
     Query[{ removed = { "player" } }],
     Query[{
         any_of = {
-            "input", "sidebar", "sidebar/profiler", "sidebar/profile", "sidebar/people", "sidebar/invites",
-            "sidebar/menu", "git/collaborators", "player/respawn", "GravityScale3d", "pointer/view",
+            "input", "sidebar", "sidebar/marketplace", "sidebar/profiler", "sidebar/profile", "sidebar/people",
+            "sidebar/invites", "sidebar/menu", "git/collaborators", "player/respawn", "GravityScale3d", "pointer/view",
         },
     }],
     Commands,
@@ -230,7 +231,8 @@ app:add_systems(First, {
         gone[#gone + 1] = e:id()
     end
     for _, e in ipairs(parts:iter_many(gone)) do
-        commands:entity(e:id()):remove("input", "input/mode", "sidebar", "sidebar/profiler", "sidebar/profile",
-            "sidebar/people", "sidebar/invites", "sidebar/menu", "git/collaborators", "player/respawn", "GravityScale3d", "pointer/view")
+        commands:entity(e:id()):remove("input", "input/mode", "sidebar", "sidebar/marketplace", "sidebar/profiler",
+            "sidebar/profile", "sidebar/people", "sidebar/invites", "sidebar/menu", "git/collaborators", "player/respawn",
+            "GravityScale3d", "pointer/view")
     end
 end):in_set("player/removed")

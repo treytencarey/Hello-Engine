@@ -12,7 +12,7 @@ A sidebar panel holding a list of items that other mods put in it: an action, su
 
 - `sidebar/menu = {}` on the local player, beside `sidebar`. `player/client` adds and removes it.
 - `sidebar/menu/state = { open }` on the carrier, added by this mod when the carrier arrives, if it has none: whether the panel is open, which a reload keeps. It goes with the carrier, and with `sidebar`, as a part of that name.
-- `sidebar/menu/button`: marks this mod's `sidebar/button` (`icon = "icons/settings.png"`, `title = "Menu"`, `order = 5`), in the bar.
+- `sidebar/menu/button`: marks this mod's `sidebar/button` (`icon = "icons/settings.png"`, `title = "Menu"`, `order = 6`), in the bar.
 - `sidebar/menu/view`: on the panel, a plain `sidebar/panel` (`width = 240`, `title = "Menu"`) in the container, there only while the panel is open.
 - `sidebar/menu/list`: the list, a column in the panel's `sidebar/panel/scroll`. A new one comes each time the panel opens, this mod reloads, or `sidebar/panel` builds its scroll area again.
 - `sidebar/menu/item = { title, order, on }`: an item, spawned into the list by the mod that owns it, beside a marker of that mod's own. Missing `title` ("") and `order` (0) get defaults; `on` has none.

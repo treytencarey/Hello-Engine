@@ -12,7 +12,7 @@ A sidebar panel, "People", listing who is online in this world: one row per play
 
 - `sidebar/people = {}` on the local player, beside `sidebar`. The player's client half adds and removes it.
 - `sidebar/people/state = { open }` on the carrier, added by this mod when the carrier arrives, if it has none: whether the panel is open, which a reload keeps. It goes with the carrier, and with `sidebar`, as a part of that name.
-- `sidebar/people/button`: marks this mod's `sidebar/button` (`icon = "icons/friends.png"`, `title = "People"`, `order = 6`), in the bar.
+- `sidebar/people/button`: marks this mod's `sidebar/button` (`icon = "icons/friends.png"`, `title = "People"`, `order = 7`), in the bar.
 - `sidebar/people/view`: on the panel, a `sidebar/panel` (`width = 280`, `title = "People"`) in the container, there only while the panel is open.
 - `sidebar/people/row`: a row in the panel's scroll area, one per player in this world (`player` or `player/2d`, neither a `WorldMirror` nor a peer mirror, `core/net/peer/mirror`). Built while the panel is open: a new scroll area gets a row for every player, and a player arriving gets one. It shows the player's `name`, else its `user_id`, else `Player <client_id>` (an anonymous join), and follows them on the player's `changed` edge.
 - `sidebar/people/row/player = { entity }`: on each row, a relationship to its player's replica, declared in this mod's return value: `relationships = { ["sidebar/people/row/player"] = { target = "sidebar/people/row/players", linked_spawn = true } }`. A player that despawns takes its rows.
