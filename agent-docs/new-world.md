@@ -2,6 +2,8 @@
 
 A world is a repository whose content starts from `world/boot`. The engine puts `world/boot` on the world's net entity, on the server and on each client, and the world's own `modules/world/boot/server/init.lua` and `modules/world/boot/client/init.lua` spawn its content as children of that entity.
 
+A repository with no `world/boot` of its own runs the engine's built-in lobby boot, on both sides: the lobby map, the player spawner, the engine library and the dark theme. The built-in boot is the last place a world looks, so a world's own `world/boot` replaces it. Changing that default takes an engine release.
+
 Two declarations look optional, because a world without them still starts and plays. Both are needed, and leaving either out fails quietly.
 
 ## Checklist
