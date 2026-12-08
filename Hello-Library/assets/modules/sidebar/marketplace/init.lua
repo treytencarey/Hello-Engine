@@ -1,8 +1,8 @@
 -- A sidebar panel, "Marketplace", listing the mods of public repositories as the Hello Site lists
--- them: keyword pills, a page of mods at a time with "Load more", and a mod's manifest inside the
--- panel with a Back row. It reads the Site's public routes through `core/http` on the carrier, so it
--- holds no key, has no server half and syncs nothing. Every address is built from `url` and the
--- panel's own typed values, each percent-encoded.
+-- them: a search field, the mods a page at a time, the next page asked as the list scrolls near its
+-- end, and a mod's manifest in a panel of its own beside the list. It reads the Site's public routes
+-- through `core/http` on the carrier, so it holds no key, has no server half and syncs nothing.
+-- Every address is built from `url` and the panel's own typed values, each percent-encoded.
 --
 -- sidebar/marketplace = {
 --     url = <the Site's marketplace routes, ".../api/marketplace">,
@@ -12,8 +12,9 @@
 --
 -- sidebar/marketplace/state = {
 --     open = <whether the panel is open>,
---     keyword = <the chosen pill's keyword; absent for "all">,
---     detail = { repo, module_root, slug }, <the mod whose manifest is shown; absent for the list>
+--     search = <the text the last Enter kept, at most 64 bytes; absent for all mods>,
+--     typing = <true while the search field is open>,
+--     detail = { repo, module_root, slug }, <the mod whose panel is open; absent for none>
 -- }
 --
 -- sidebar/marketplace/button = {}
@@ -25,32 +26,38 @@
 --     error = <what the Site or the request said went wrong; absent when nothing did>,
 -- }
 --
+-- sidebar/marketplace/detail = { repo, module_root, slug }: the mod's own panel.
+--
 -- sidebar/marketplace/row = {
---     index = <position among the rows>,
---     kind = <"mod", "more", "note" or "back">,
+--     index = <position among the rows of its panel>,
+--     kind = <"search", "mod" or "note">,
 -- }
 --
--- sidebar/marketplace/pill = {
---     keyword = <the keyword it chooses; absent for "all">,
--- }
---
--- core/http answers, on the carrier: sidebar/marketplace/keywords, sidebar/marketplace/page and
--- sidebar/marketplace/record.
+-- core/http answers, on the carrier: sidebar/marketplace/page and sidebar/marketplace/record.
 
 local On = require("bevy::ecs::prelude::On")
 local Pointer = require("bevy::picking::prelude::Pointer")
 local Click = require("bevy::picking::prelude::Click")
+local KeyboardInput = require("bevy::input::keyboard::KeyboardInput")
+local MessageReader = require("bevy::prelude").MessageReader
 local json = require("modules/core/dkjson.lua")
+
+-- The mod's panel is wider than the list: a manifest's lines are long.
+local DETAIL_WIDTH = 360
+-- The Site reads at most 64 characters of a search; 64 bytes are never more.
+local SEARCH_MAX = 64
+-- The next page is asked when the list is scrolled to within this many pixels of its end.
+local NEAR_END = 128
 
 -- RFC 3986's unreserved characters stay; every other byte is written as %XX.
 local function encode(text)
     return (text:gsub("[^%w%-%._~]", function(c) return string.format("%%%02X", c:byte()) end))
 end
 
-local function page_url(base, keyword, offset, limit)
+local function page_url(base, search, offset, limit)
     local query = string.format("offset=%d&limit=%d", math.floor(offset), math.floor(limit))
-    if keyword ~= nil then
-        query = "keyword=" .. encode(keyword) .. "&" .. query
+    if search ~= nil then
+        query = "q=" .. encode(search) .. "&" .. query
     end
     return base .. "/mods?" .. query
 end
@@ -58,6 +65,10 @@ end
 local function record_url(base, detail)
     return base .. "/mod?repo=" .. encode(detail.repo) .. "&module_root=" .. encode(detail.module_root)
         .. "&slug=" .. encode(detail.slug)
+end
+
+local function same_mod(a, b)
+    return a ~= nil and b ~= nil and a.repo == b.repo and a.module_root == b.module_root and a.slug == b.slug
 end
 
 -- An answer's body as JSON, or nil. The explicit nil metatables keep dkjson's tables plain.
@@ -74,6 +85,12 @@ local function failure(answer, body)
     if body ~= nil and type(body.error) == "string" and body.error ~= "" then return body.error end
     if type(answer.error) == "string" and answer.error ~= "" then return answer.error end
     return "HTTP " .. tostring(answer.status)
+end
+
+-- The search field's text: what is being typed shows with a caret.
+local function search_text(search, typing, draft)
+    if typing then return "Search: " .. (draft or search or "") .. "_" end
+    return "Search: " .. (search or "all mods")
 end
 
 -- What the panel keeps through a reload lives on the carrier, which a reload leaves alone, while
@@ -113,7 +130,6 @@ app:add_systems(First, {
     end
     for _, e in ipairs(asking:iter_many_mut(gone)) do
         local http = e:get_mut("core/http")
-        http["sidebar/marketplace/keywords"] = nil
         http["sidebar/marketplace/page"] = nil
         http["sidebar/marketplace/record"] = nil
         if next(http) == nil then
@@ -206,9 +222,45 @@ app:add_systems(Update, {
     end
 end):in_set("sidebar/marketplace/open")
 
+-- The mod's panel stands while the state names a mod and the list is open: one at a time, beside
+-- the list. Another mod chosen takes the old panel and spawns a new one, which starts at the top.
+app:add_systems(Update, {
+    Query[{ with = { "sidebar/marketplace", "sidebar/marketplace/state" } }],
+    Query[{ with = { "sidebar/marketplace/view" } }],
+    Query[{ with = { "sidebar/marketplace/detail" } }],
+    Query[{ with = { "sidebar/container" } }],
+    Commands,
+}, function(carriers, views, details, containers, commands)
+    local carrier = carriers:iter()[1]
+    local state = carrier and carrier:get("sidebar/marketplace/state") or {}
+    local wanted = state.open and not views:is_empty() and state.detail or nil
+    local standing = false
+    for _, d in ipairs(details:iter()) do
+        if not standing and same_mod(d:get("sidebar/marketplace/detail"), wanted) then
+            standing = true
+        else
+            commands:entity(d:id()):try_despawn()
+        end
+    end
+    local container = containers:iter()[1]
+    if wanted ~= nil and not standing and container ~= nil then
+        commands:spawn({
+            ["sidebar/panel"] = { width = DETAIL_WIDTH },
+            ["sidebar/marketplace/detail"] = { repo = wanted.repo, module_root = wanted.module_root, slug = wanted.slug },
+            ChildOf = container:id(),
+        })
+    end
+end):in_set("sidebar/marketplace/open"):run_if({
+    Query[{ changed = { "sidebar/marketplace/state" } }],
+    Query[{ added = { "sidebar/marketplace/view" } }],
+    Query[{ removed = { "sidebar/marketplace/view" } }],
+}, function(states, opened, closed)
+    return not states:is_empty() or not opened:is_empty() or not closed:is_empty()
+end)
+
 -- Only a button still here closing is someone closing the panel. A reload takes the button too, and
 -- its edge comes the same: that closes nothing, because the panel is to come back. Closed, the
--- panel starts again on "all" and the list.
+-- panel starts again on all mods, with no mod open.
 app:add_systems(Update, {
     Query[{
         removed = { "sidebar/button/open" },
@@ -233,6 +285,143 @@ app:add_systems(Update, {
     end
 end):in_set("sidebar/marketplace/close")
 
+-- The open mod's row carries `sidebar/button/open`, so the sidebar's Escape closes the mod's panel
+-- before the list. Only a row still here losing it is a close: the rows are spawned again on each
+-- change, and a despawned row's edge closes nothing.
+app:add_systems(Update, {
+    Query[{
+        removed = { "sidebar/button/open" },
+        with = { "sidebar/marketplace/row" },
+    }],
+    Query[{ with = { "sidebar/marketplace/row" } }],
+    Query[{ with = { Mut["sidebar/marketplace/state"] } }],
+}, function(closed, rows, states)
+    local ids = {}
+    for _, r in ipairs(closed:iter()) do
+        ids[#ids + 1] = r:id()
+    end
+    for _, _ in ipairs(rows:iter_many(ids)) do
+        for _, row in ipairs(states:iter_mut()) do
+            if row:get("sidebar/marketplace/state").detail ~= nil then
+                row:get_mut("sidebar/marketplace/state").detail = nil
+            end
+        end
+    end
+end):in_set("sidebar/marketplace/close")
+
+-- The search field: what the player types while it is open. The text being typed lives on the
+-- field's own text, which a rebuild reads back, so the kept search changes only on Enter, which asks
+-- the list again from its start; Escape closes the field and keeps the search it had. The panel is
+-- open only in the open sidebar, which holds UI input, so game keys don't fire while it is typed into.
+app:add_systems(Update, {
+    MessageReader[KeyboardInput],
+    Query[{ with = { "sidebar/marketplace", Mut["sidebar/marketplace/state"] } }],
+    Query[{ with = { Mut["sidebar/marketplace/view"] } }],
+    Query[{ with = { "sidebar/marketplace/row" } }],
+    Query[{ with = { Mut["Text"] } }],
+}, function(keys, carriers, views, rows, texts)
+    local events = keys:read()
+    local carrier = carriers:iter_mut()[1]
+    local view = views:iter_mut()[1]
+    if carrier == nil or view == nil then return end
+    local field = nil
+    for _, row in ipairs(rows:iter_many(rows:iter_descendants(view:id()))) do
+        if row:get("sidebar/marketplace/row").kind == "search" then
+            field = texts:iter_many_mut(texts:iter_descendants_depth_first(row:id()))[1]
+        end
+    end
+    local s = carrier:get("sidebar/marketplace/state")
+    local draft = field and field:get("Text"):match("^Search: (.*)_$") or s.search or ""
+    local typing = s.typing == true
+    for _, ev in ipairs(events) do
+        if typing and ev.state == "Pressed" then
+            local key = ev.logical_key
+            -- A character key reads back as a one-item list, its `SmolStr` inside.
+            -- The space bar is a named key.
+            local typed = type(key) == "table" and key.Character ~= nil and (key.Character[1] or key.Character) or nil
+            if key == "Space" then typed = " " end
+            if type(typed) == "string" then
+                if typed ~= "" and not typed:find("%c") and #draft + #typed <= SEARCH_MAX then draft = draft .. typed end
+            elseif key == "Backspace" then
+                -- the last character, with a UTF-8 character's continuation bytes
+                draft = draft:match("^(.-)[^\128-\191]?[\128-\191]*$") or ""
+            elseif key == "Escape" then
+                typing = false
+                carrier:get_mut("sidebar/marketplace/state").typing = nil
+            elseif key == "Enter" then
+                typing = false
+                local search = draft:match("^%s*(.-)%s*$")
+                if search == "" then search = nil end
+                local kept = carrier:get_mut("sidebar/marketplace/state")
+                kept.typing = nil
+                if kept.search ~= search then
+                    kept.search = search
+                    view:get_mut("sidebar/marketplace/view"):set_if_neq({ mods = {}, has_more = false, offset = 0 })
+                end
+            end
+        end
+    end
+    if field ~= nil and typing then
+        field:get_mut("Text"):set_if_neq(search_text(nil, true, draft))
+    end
+end):in_set("sidebar/marketplace/ask"):run_if({
+    Query[{ with = { "sidebar/marketplace/state" } }],
+}, function(states)
+    for _, row in ipairs(states:iter()) do
+        if row:get("sidebar/marketplace/state").typing then return true end
+    end
+    return false
+end)
+
+-- The next page, once the current one has answered with more to come, when the list is scrolled to
+-- within NEAR_END of its end, or is shorter than its panel. The list's layout says where its end is;
+-- before there is one (no window, or not laid out yet), nothing is asked.
+app:add_systems(Update, {
+    Query[{ with = { Mut["sidebar/marketplace/view"] } }],
+    Query[{
+        with = { "sidebar/panel/scroll" },
+        optional = { "ComputedNode" },
+    }],
+    Query[{
+        with = { "sidebar/marketplace/row" },
+        optional = { "ComputedNode" },
+    }],
+    Query[{
+        with = { "Text" },
+        optional = { "ComputedNode" },
+    }],
+}, function(views, scrolls, rows, texts)
+    local view = views:iter_mut()[1]
+    if view == nil then return end
+    local shown = view:get("sidebar/marketplace/view")
+    if not shown.has_more or shown.error ~= nil or #shown.mods <= shown.offset then return end
+    local area = scrolls:iter_many(scrolls:iter_descendants(view:id()))[1]
+    local node = area and area:get("ComputedNode")
+    if node == nil or node.size == nil or node.size.y <= 0 then return end
+    -- The rows are spawned again on each change, and their text is measured a frame after they are
+    -- first laid out: the layout holds them all once the last mod's row and its text have their size.
+    -- Until then the end measured is not the list's, and nothing is asked.
+    local last, last_index = nil, 0
+    for _, r in ipairs(rows:iter_many(rows:iter_descendants(area:id()))) do
+        local data = r:get("sidebar/marketplace/row")
+        if data.kind == "mod" and data.index > last_index then last, last_index = r, data.index end
+    end
+    local laid = last and last:get("ComputedNode")
+    if last_index ~= #shown.mods + 1 or laid == nil or laid.size.y <= 0 then return end
+    for _, t in ipairs(texts:iter_many(texts:iter_descendants(last:id()))) do
+        local measured = t:get("ComputedNode")
+        if measured == nil or measured.size.y <= 0 then return end
+    end
+    local room = math.max(0, node.content_size.y - node.size.y)
+    if area:get("sidebar/panel/scroll").offset >= room - NEAR_END then
+        view:get_mut("sidebar/marketplace/view").offset = #shown.mods
+    end
+end):in_set("sidebar/marketplace/ask"):run_if({
+    Query[{ with = { "sidebar/marketplace/view" } }],
+}, function(views)
+    return not views:is_empty()
+end)
+
 -- Each ask is a `core/http` entry on the carrier, named after the answer it wants, and stands while
 -- the panel is open, so a reload finds it answered. `core/http` asks an entry once: one whose
 -- address the panel no longer wants is taken out first, and the new one is written once its answer
@@ -243,7 +432,6 @@ app:add_systems(Update, {
         with = { "sidebar/marketplace", "sidebar/marketplace/state" },
         optional = {
             "core/http",
-            "sidebar/marketplace/keywords",
             "sidebar/marketplace/page",
             "sidebar/marketplace/record",
         },
@@ -260,14 +448,13 @@ app:add_systems(Update, {
             local wanted = {}
             if state.open then
                 local shown = view:get("sidebar/marketplace/view")
-                wanted["sidebar/marketplace/keywords"] = config.url .. "/keywords"
-                wanted["sidebar/marketplace/page"] = page_url(config.url, state.keyword, shown.offset, config.page_size)
+                wanted["sidebar/marketplace/page"] = page_url(config.url, state.search, shown.offset, config.page_size)
                 if state.detail ~= nil then
                     wanted["sidebar/marketplace/record"] = record_url(config.url, state.detail)
                 end
             end
             local changes = {}
-            for _, name in ipairs({ "sidebar/marketplace/keywords", "sidebar/marketplace/page", "sidebar/marketplace/record" }) do
+            for _, name in ipairs({ "sidebar/marketplace/page", "sidebar/marketplace/record" }) do
                 local entry = held[name]
                 if entry ~= nil and entry.url ~= wanted[name] then
                     changes[name] = false
@@ -299,7 +486,6 @@ end):in_set("sidebar/marketplace/ask"):after("sidebar/marketplace/close"):run_if
     Query[{
         ["or"] = {
             removed = {
-                "sidebar/marketplace/keywords",
                 "sidebar/marketplace/page",
                 "sidebar/marketplace/record",
             },
@@ -327,7 +513,7 @@ app:add_systems(Update, {
         local answer = carrier:get("sidebar/marketplace/page")
         local shown = view:get("sidebar/marketplace/view")
         if entry ~= nil and answer.status ~= nil and #shown.mods >= shown.offset
-            and entry.url == page_url(config.url, state.keyword, shown.offset, config.page_size) then
+            and entry.url == page_url(config.url, state.search, shown.offset, config.page_size) then
             local body = decoded(answer)
             local problem = failure(answer, body)
             local mods = {}
@@ -362,216 +548,204 @@ end):in_set("sidebar/marketplace/receive"):after("sidebar/marketplace/ask"):run_
     return not answered:is_empty() or not views:is_empty()
 end)
 
--- The rows and pills are spawned again on each change; there are a page or a few of them. The list
--- is row 1, a note holding the pills, then a row per mod, then a note and "Load more" as they apply.
--- A mod's detail is row 1, Back, and row 2, a note holding its record.
+-- The rows are spawned again on each change; there are a page or a few of them. The list is row 1,
+-- the search field, then a row per mod (mod n is row n + 1), then a note where one applies. The open
+-- mod's row carries `sidebar/button/open`, keeping the order it had. The mod's panel is one note
+-- holding its record.
 app:add_systems(Update, {
-    Query[{ with = { "sidebar/marketplace/view", Mut["sidebar/panel"] } }],
+    Query[{
+        with = { Mut["sidebar/panel"] },
+        optional = { "sidebar/marketplace/view", "sidebar/marketplace/detail" },
+    }],
     Query[{
         with = { "sidebar/marketplace", "sidebar/marketplace/state" },
         optional = {
             "core/http",
-            "sidebar/marketplace/keywords",
             "sidebar/marketplace/page",
             "sidebar/marketplace/record",
         },
     }],
     Query[{ with = { "sidebar/panel/scroll" } }],
-    Query[{ with = { "sidebar/marketplace/row" } }],
+    Query[{
+        with = { "sidebar/marketplace/row" },
+        optional = { "sidebar/button/open" },
+    }],
+    Query[{ with = { "sidebar/button/open" } }],
+    Query[{ with = { "Text" } }],
     Commands,
-}, function(views, carriers, scrolls, shown_rows, commands)
-    local view = views:iter_mut()[1]
+}, function(panels, carriers, scrolls, shown_rows, open_ones, texts, commands)
     local carrier = carriers:iter()[1]
+    if carrier == nil then return end
+    local config = carrier:get("sidebar/marketplace")
+    local state = carrier:get("sidebar/marketplace/state")
+    local held = carrier:has("core/http") and carrier:get("core/http") or {}
+
+    local function row(scroll, count, kind, background, hover, extra)
+        local parts = {
+            ["sidebar/marketplace/row"] = { index = count, kind = kind },
+            Button = {},
+            Node = {
+                width = { Percent = 100 },
+                flex_shrink = 0,
+                flex_direction = "Column",
+                row_gap = { Px = 2 },
+                padding = { left = { Px = 8 }, right = { Px = 8 }, top = { Px = 6 }, bottom = { Px = 6 } },
+            },
+            ["ui/style"] = { background = background, hover = hover },
+            ChildOf = scroll,
+        }
+        for k, v in pairs(extra or {}) do parts[k] = v end
+        local spawned = commands:spawn(parts)
+        if kind ~= "note" then
+            spawned:observe(On[Pointer[Click]], {
+                Query[{ with = { "sidebar/marketplace/row" } }],
+                Query[{ with = { Mut["sidebar/marketplace/state"] } }],
+                Query[{ with = { "sidebar/marketplace/view" } }],
+            }, function(event, clicked, states, open_views)
+                local slot = clicked:get(event.entity)
+                local holder = states:iter_mut()[1]
+                local open = open_views:iter()[1]
+                if slot ~= nil and holder ~= nil and open ~= nil then
+                    local data = slot:get("sidebar/marketplace/row")
+                    local s = holder:get("sidebar/marketplace/state")
+                    if data.kind == "search" then
+                        if not s.typing then holder:get_mut("sidebar/marketplace/state").typing = true end
+                    elseif data.kind == "mod" then
+                        local m = open:get("sidebar/marketplace/view").mods[data.index - 1]
+                        if m ~= nil and same_mod(s.detail, m) then
+                            holder:get_mut("sidebar/marketplace/state").detail = nil
+                        elseif m ~= nil then
+                            holder:get_mut("sidebar/marketplace/state").detail = {
+                                repo = m.repo,
+                                module_root = m.module_root,
+                                slug = m.slug,
+                            }
+                        end
+                    end
+                end
+            end)
+        end
+        return spawned:id()
+    end
+    local function line(parent, text, role, size)
+        commands:spawn({
+            Text = { text = text },
+            TextFont = { font_size = size },
+            ["ui/style"] = { text = role },
+            ChildOf = parent,
+        })
+    end
+
+    local view, detail = nil, nil
+    for _, p in ipairs(panels:iter_mut()) do
+        if p:has("sidebar/marketplace/view") then view = view or p end
+        if p:has("sidebar/marketplace/detail") then detail = detail or p end
+    end
     local parts = view and scrolls:iter_descendants(view:id()) or {}
     local scroll = scrolls:iter_many(parts)[1]
-    if carrier ~= nil and scroll ~= nil then
-        local config = carrier:get("sidebar/marketplace")
-        local state = carrier:get("sidebar/marketplace/state")
-        local held = carrier:has("core/http") and carrier:get("core/http") or {}
+    if scroll ~= nil then
         local list = view:get("sidebar/marketplace/view")
 
+        -- What was being typed, and the open row's order, carry over to the new rows.
+        local draft, kept_order = nil, nil
+        local going = {}
         for _, old in ipairs(shown_rows:iter_many(parts)) do
+            local data = old:get("sidebar/marketplace/row")
+            if data.kind == "search" then
+                local t = texts:iter_many(texts:iter_descendants_depth_first(old:id()))[1]
+                draft = t and t:get("Text"):match("^Search: (.*)_$")
+            end
+            if old:has("sidebar/button/open") and same_mod(list.mods[data.index - 1], state.detail) then
+                kept_order = old:get("sidebar/button/open").order
+            end
+            going[old:id()] = true
             commands:entity(old:id()):despawn()
         end
+        if kept_order == nil then
+            kept_order = 0
+            for _, o in ipairs(open_ones:iter()) do
+                if not going[o:id()] then kept_order = math.max(kept_order, o:get("sidebar/button/open").order) end
+            end
+            kept_order = kept_order + 1
+        end
 
-        local count = 0
-        local function row(kind, background, hover)
+        local count = 1
+        local field = row(scroll:id(), count, "search", state.typing and "bg" or "row_bg", "row_hover")
+        line(field, search_text(state.search, state.typing, draft), state.typing and "accent" or "text_dim", 12)
+
+        -- Where two rows share a name, each shows its module folder.
+        local names = {}
+        for _, m in ipairs(list.mods) do
+            names[m.slug] = (names[m.slug] or 0) + 1
+        end
+        for i, m in ipairs(list.mods) do
             count = count + 1
-            local spawned = commands:spawn({
-                ["sidebar/marketplace/row"] = { index = count, kind = kind },
-                Button = {},
-                Node = {
-                    width = { Percent = 100 },
-                    flex_shrink = 0,
-                    flex_direction = "Column",
-                    row_gap = { Px = 2 },
-                    padding = { left = { Px = 8 }, right = { Px = 8 }, top = { Px = 6 }, bottom = { Px = 6 } },
-                },
-                ["ui/style"] = { background = background, hover = hover },
-                ChildOf = scroll:id(),
-            })
-            if kind ~= "note" then
-                spawned:observe(On[Pointer[Click]], {
-                    Query[{ with = { "sidebar/marketplace/row" } }],
-                    Query[{ with = { Mut["sidebar/marketplace/state"] } }],
-                    Query[{ with = { Mut["sidebar/marketplace/view"] } }],
-                }, function(event, clicked, states, open_views)
-                    local slot = clicked:get(event.entity)
-                    local holder = states:iter_mut()[1]
-                    local open = open_views:iter_mut()[1]
-                    if slot ~= nil and holder ~= nil and open ~= nil then
-                        local data = slot:get("sidebar/marketplace/row")
-                        local showing = open:get("sidebar/marketplace/view")
-                        if data.kind == "mod" then
-                            local m = showing.mods[data.index - 1]
-                            if m ~= nil then
-                                holder:get_mut("sidebar/marketplace/state").detail = {
-                                    repo = m.repo,
-                                    module_root = m.module_root,
-                                    slug = m.slug,
-                                }
-                            end
-                        elseif data.kind == "back" then
-                            holder:get_mut("sidebar/marketplace/state").detail = nil
-                        elseif data.kind == "more" and showing.has_more and showing.offset < #showing.mods then
-                            open:get_mut("sidebar/marketplace/view").offset = #showing.mods
-                        end
-                    end
-                end)
+            local extra = nil
+            if same_mod(m, state.detail) then
+                extra = { ["sidebar/button/open"] = { order = kept_order } }
             end
-            return spawned:id()
-        end
-        local function line(parent, text, role, size)
-            commands:spawn({
-                Text = { text = text },
-                TextFont = { font_size = size },
-                ["ui/style"] = { text = role },
-                ChildOf = parent,
-            })
+            local entry_row = row(scroll:id(), count, "mod", i % 2 == 1 and "row_alt" or "row_bg", "row_hover", extra)
+            line(entry_row, m.slug, "text", 13)
+            if names[m.slug] > 1 then
+                line(entry_row, m.module_root, "accent", 10)
+            end
+            if m.summary ~= "" then
+                line(entry_row, m.summary, "text_dim", 10)
+            end
         end
 
-        if state.detail ~= nil then
-            line(row("back", "row_alt", "row_hover"), "Back", "accent", 12)
-            local note = row("note", "row_bg", nil)
-            local entry = held["sidebar/marketplace/record"]
-            local answer = carrier:has("sidebar/marketplace/record") and carrier:get("sidebar/marketplace/record") or nil
-            if entry == nil or answer == nil or answer.status == nil or entry.url ~= record_url(config.url, state.detail) then
-                line(note, "Loading...", "text_dim", 12)
-            else
-                local body = decoded(answer)
-                local problem = failure(answer, body)
-                if problem ~= nil then
-                    line(note, problem, "text_bad", 11)
-                else
-                    line(note, tostring(body.slug or state.detail.slug), "text", 14)
-                    line(note, tostring(body.repo or state.detail.repo) .. " " .. tostring(body.module_root or state.detail.module_root), "text_dim", 10)
-                    local words = {}
-                    for _, w in ipairs(type(body.keywords) == "table" and body.keywords or {}) do
-                        if type(w) == "string" then words[#words + 1] = w end
-                    end
-                    if #words > 0 then
-                        line(note, table.concat(words, ", "), "accent", 10)
-                    end
-                    line(note, type(body.manifest) == "string" and body.manifest or "", "text", 11)
-                end
-            end
-        else
-            local pills = row("note", "row_bg", nil)
-            commands:entity(pills):insert({
-                Node = {
-                    width = { Percent = 100 },
-                    flex_shrink = 0,
-                    flex_direction = "Row",
-                    flex_wrap = "Wrap",
-                    column_gap = { Px = 4 },
-                    row_gap = { Px = 4 },
-                    padding = { left = { Px = 4 }, right = { Px = 4 }, top = { Px = 4 }, bottom = { Px = 8 } },
-                },
-            })
-            local words = {}
-            local entry = held["sidebar/marketplace/keywords"]
-            local answer = carrier:has("sidebar/marketplace/keywords") and carrier:get("sidebar/marketplace/keywords") or nil
-            if entry ~= nil and answer ~= nil and answer.status ~= nil then
-                local body = decoded(answer)
-                if failure(answer, body) == nil then
-                    for _, k in ipairs(type(body.keywords) == "table" and body.keywords or {}) do
-                        if type(k) == "table" and type(k.keyword) == "string" and k.keyword ~= "" then
-                            words[#words + 1] = k.keyword
-                        end
-                    end
-                end
-            end
-            for i = 0, #words do
-                local keyword = words[i]
-                local chosen = state.keyword == keyword
-                local pill = commands:spawn({
-                    ["sidebar/marketplace/pill"] = { keyword = keyword },
-                    Button = {},
-                    Node = {
-                        flex_shrink = 0,
-                        padding = { left = { Px = 8 }, right = { Px = 8 }, top = { Px = 3 }, bottom = { Px = 3 } },
-                    },
-                    BorderRadius = {
-                        top_left = { Px = 10 }, top_right = { Px = 10 },
-                        bottom_left = { Px = 10 }, bottom_right = { Px = 10 },
-                    },
-                    ["ui/style"] = { background = chosen and "icon_active" or "icon_bg", hover = "icon_hover" },
-                    ChildOf = pills,
-                })
-                pill:observe(On[Pointer[Click]], {
-                    Query[{ with = { "sidebar/marketplace/pill" } }],
-                    Query[{ with = { Mut["sidebar/marketplace/state"] } }],
-                    Query[{ with = { Mut["sidebar/marketplace/view"] } }],
-                }, function(event, clicked, states, open_views)
-                    local chose = clicked:get(event.entity)
-                    local holder = states:iter_mut()[1]
-                    if chose ~= nil and holder ~= nil then
-                        local picked = chose:get("sidebar/marketplace/pill").keyword
-                        if holder:get("sidebar/marketplace/state").keyword ~= picked then
-                            holder:get_mut("sidebar/marketplace/state").keyword = picked
-                            for _, open in ipairs(open_views:iter_mut()) do
-                                open:get_mut("sidebar/marketplace/view"):set_if_neq({ mods = {}, has_more = false, offset = 0 })
-                            end
-                        end
-                    end
-                end)
-                line(pill:id(), keyword or "all", chosen and "text" or "text_dim", 11)
-            end
-
-            -- Where two rows share a name, each shows its module folder.
-            local names = {}
-            for _, m in ipairs(list.mods) do
-                names[m.slug] = (names[m.slug] or 0) + 1
-            end
-            for i, m in ipairs(list.mods) do
-                local entry_row = row("mod", i % 2 == 1 and "row_alt" or "row_bg", "row_hover")
-                line(entry_row, m.slug, "text", 13)
-                if names[m.slug] > 1 then
-                    line(entry_row, m.module_root, "accent", 10)
-                end
-                if m.summary ~= "" then
-                    line(entry_row, m.summary, "text_dim", 10)
-                end
-            end
-
-            local page = held["sidebar/marketplace/page"]
-            local page_answer = carrier:has("sidebar/marketplace/page") and carrier:get("sidebar/marketplace/page") or nil
-            local answered = page ~= nil and page_answer ~= nil and page_answer.status ~= nil
-                and page.url == page_url(config.url, state.keyword, list.offset, config.page_size)
-            if list.error ~= nil then
-                line(row("note", "row_bg", nil), list.error, "text_bad", 11)
-            elseif not answered then
-                line(row("note", "row_bg", nil), "Loading...", "text_dim", 12)
-            elseif #list.mods == 0 then
-                line(row("note", "row_bg", nil), "No mods found.", "text_dim", 12)
-            end
-            if list.has_more and list.offset < #list.mods then
-                line(row("more", "row_bg", "row_hover"), "Load more...", "text_dim", 12)
-            end
+        local page = held["sidebar/marketplace/page"]
+        local page_answer = carrier:has("sidebar/marketplace/page") and carrier:get("sidebar/marketplace/page") or nil
+        local answered = page ~= nil and page_answer ~= nil and page_answer.status ~= nil
+            and page.url == page_url(config.url, state.search, list.offset, config.page_size)
+        if list.error ~= nil then
+            count = count + 1
+            line(row(scroll:id(), count, "note", "row_bg", nil), list.error, "text_bad", 11)
+        elseif not answered then
+            count = count + 1
+            line(row(scroll:id(), count, "note", "row_bg", nil), "Loading...", "text_dim", 12)
+        elseif #list.mods == 0 then
+            count = count + 1
+            line(row(scroll:id(), count, "note", "row_bg", nil), "No mods found.", "text_dim", 12)
         end
 
         if view:get("sidebar/panel").title == nil then
             view:get_mut("sidebar/panel").title = "Marketplace"
+        end
+    end
+
+    local detail_parts = detail and scrolls:iter_descendants(detail:id()) or {}
+    local detail_scroll = scrolls:iter_many(detail_parts)[1]
+    if detail_scroll ~= nil then
+        local mod = detail:get("sidebar/marketplace/detail")
+        for _, old in ipairs(shown_rows:iter_many(detail_parts)) do
+            commands:entity(old:id()):despawn()
+        end
+        local note = row(detail_scroll:id(), 1, "note", "row_bg", nil)
+        local entry = held["sidebar/marketplace/record"]
+        local answer = carrier:has("sidebar/marketplace/record") and carrier:get("sidebar/marketplace/record") or nil
+        if entry == nil or answer == nil or answer.status == nil or entry.url ~= record_url(config.url, mod) then
+            line(note, "Loading...", "text_dim", 12)
+        else
+            local body = decoded(answer)
+            local problem = failure(answer, body)
+            if problem ~= nil then
+                line(note, problem, "text_bad", 11)
+            else
+                line(note, tostring(body.slug or mod.slug), "text", 14)
+                line(note, tostring(body.repo or mod.repo) .. " " .. tostring(body.module_root or mod.module_root), "text_dim", 10)
+                local words = {}
+                for _, w in ipairs(type(body.keywords) == "table" and body.keywords or {}) do
+                    if type(w) == "string" then words[#words + 1] = w end
+                end
+                if #words > 0 then
+                    line(note, table.concat(words, ", "), "accent", 10)
+                end
+                line(note, type(body.manifest) == "string" and body.manifest or "", "text", 11)
+            end
+        end
+        if detail:get("sidebar/panel").title ~= mod.slug then
+            detail:get_mut("sidebar/panel").title = mod.slug
         end
     end
 end):in_set("sidebar/marketplace/render"):after("sidebar/marketplace/receive"):run_if({
@@ -581,7 +755,6 @@ end):in_set("sidebar/marketplace/render"):after("sidebar/marketplace/receive"):r
     Query[{
         ["or"] = {
             changed = {
-                "sidebar/marketplace/keywords",
                 "sidebar/marketplace/page",
                 "sidebar/marketplace/record",
             },

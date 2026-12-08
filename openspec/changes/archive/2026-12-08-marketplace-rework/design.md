@@ -1,0 +1,5 @@
+- **Search:** the typed text is the only search input, sent as `q`, percent-encoded, at most 64 characters. A change of text asks page 0 once, after the player stops typing or presses Enter.
+- **Detail panel:** a second `sidebar/panel` marked `sidebar/marketplace/detail`, width 360, titled with the mod's slug; a new panel's scroll starts at 0. `sidebar/marketplace/state.detail` remembers the open mod, so a reload reopens it. Its rows reuse `sidebar/marketplace/row` with kind `note`.
+- **Escape:** the row's `sidebar/button/open = { order }` uses the buttons' order numbering, so Escape closes the newest open one. `sidebar/icon_open` gives the row its selected look; the marketplace restores the row's style when the detail closes.
+- **Infinite scroll** reads the list's `ComputedNode` against `sidebar/panel/scroll.offset`, so it is measured in a windowed suite, `test_marketplace_scroll.lua`; everything else stays headless. A reload comes back on the first page.
+- **No new system sets:** opening and closing the detail fold into `/open` and `/close`, and the scroll trigger into `/ask`.

@@ -17,8 +17,9 @@
 -- }
 --
 -- sidebar/button/open = {
---     order = <one above the open buttons' highest when it opened; Escape closes the highest>,
--- }
+--     order = <one above the open entities' highest when it opened; Escape closes the highest>,
+-- }: on a button while its panel is open, or on any other entity a panel mod opens beside it
+-- (a sub-panel's row): Escape and closing the sidebar take it off wherever it is.
 --
 -- sidebar/container = {}
 --
@@ -155,7 +156,8 @@ app:add_systems(First, {
     end
 end):in_set("sidebar/removed")
 
--- Escape in game input opens the sidebar. Escape in UI input closes the newest open panel,
+-- Escape in game input opens the sidebar. Escape in UI input closes the newest open entity (a
+-- button's panel, or a sub-panel a panel mod opened with `sidebar/button/open`),
 -- or the sidebar when none is open.
 app:add_systems(Update, {
     Query[{
@@ -166,7 +168,7 @@ app:add_systems(Update, {
         added = { "input/ui/sidebar/toggle" },
         with = { "sidebar", "core/net/owner" },
     }],
-    Query[{ with = { "sidebar/button", "sidebar/button/open" } }],
+    Query[{ with = { "sidebar/button/open" } }],
     Query[{ with = { "core/net", "core/net/owns" } }],
     Commands,
 }, function(opening, closing, open_buttons, own, commands)
@@ -222,7 +224,7 @@ app:add_systems(Update, {
     Query[{ with = { "sidebar/container", Mut["Node"] } }],
     -- Game input comes back only to `input` that is still there: a patch would bring it back whole.
     Query[{ with = { "sidebar", "input" } }],
-    Query[{ with = { "sidebar/button", "sidebar/button/open" } }],
+    Query[{ with = { "sidebar/button/open" } }],
     Commands,
 }, function(closed, containers, players, open_buttons, commands)
     for _, e in ipairs(closed:iter()) do

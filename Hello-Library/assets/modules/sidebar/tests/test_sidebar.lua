@@ -229,6 +229,27 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
 
     elseif phase == "reopened" and clock > 0.4 then
         click(world, commands, "Beta")
+        step("sub")
+
+    -- A sub-panel's row: no `sidebar/button`, opened beside Beta and newer than it.
+    elseif phase == "sub" and clock > 0.3 then
+        commands:spawn({
+            ["zz/sub"] = {},
+            Node = {},
+            ["sidebar/button/open"] = { order = button(world, "Beta"):get("sidebar/button/open").order + 1 },
+        })
+        step("sub open")
+
+    elseif phase == "sub open" and clock > 0.3 then
+        escape()
+        step("sub escaped")
+
+    elseif phase == "sub escaped" and clock > 0.4 then
+        local sub = world:query({ with = { "zz/sub" }, optional = { "sidebar/button/open" } })[1]
+        suite.assert_test("R19_escape_closes_a_newer_open_entity_that_is_not_a_button_first",
+            sub ~= nil and not sub:has("sidebar/button/open")
+                and button(world, "Beta"):has("sidebar/button/open") and me:has("sidebar/open"), "")
+        commands:entity(sub:id()):insert({ ["sidebar/button/open"] = { order = 100 } })
         step("closing with a panel open")
 
     elseif phase == "closing with a panel open" and clock > 0.3 then
@@ -238,6 +259,10 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
     elseif phase == "closed with panel" and clock > 0.3 then
         suite.assert_test("R8_closing_the_sidebar_closes_its_panels",
             not button(world, "Beta"):has("sidebar/button/open"), "")
+        local sub = world:query({ with = { "zz/sub" }, optional = { "sidebar/button/open" } })[1]
+        suite.assert_test("R19b_closing_the_sidebar_closes_an_open_entity_that_is_not_a_button",
+            sub ~= nil and not sub:has("sidebar/button/open"), "")
+        commands:entity(sub:id()):despawn()
         commands:entity(button(world, "Alpha"):id()):despawn()
         step("button gone")
 
