@@ -16,6 +16,7 @@ Camera mods that look through a 3D eye (`camera/first_person`, `camera/third_per
 
 - `camera/3d = { offset = { x, y, z } }`: where the eye sits relative to the carrier, in world space. The camera mod extending this one writes it. Missing when added, it defaults to the carrier's origin.
 - `camera/3d/eye = {}`: marks the eye, a child of the carrier. Added and despawned by this mod.
+- The eye is spawned with the base's `camera/lens = { entity = <the carrier> }`, so it takes the world's `camera/look` and the carrier's `camera/view`. The client half declares that relationship's pair too (`["camera/lens"] = { target = "camera/lenses" }`), since it may load before the base. A mod showing the carrier's view through its own camera (`camera/3d/view_of`) marks that camera the same way.
 - `camera/3d/view_of = { entity = <the carrier> }`: on an entity that shows the carrier's view instead. A relationship, declared in the client half's return value: `relationships = { ["camera/3d/view_of"] = { target = "camera/3d/viewed_by" } }`. The mod that shows the view adds it, removes it when the view moves on, and declares the same pair, since either mod may load first. Client only, never synced. When the carrier despawns, the entity loses it.
 - `camera/3d/viewed_by = { <entity>, ... }`: on the carrier, kept by the engine: the entities showing its view, in the order they were added. Added with the first, removed with the last; read only.
 

@@ -7,7 +7,7 @@
 --   CV2 the right stick turns the rig, by strength, and right is negative yaw
 --   CV3 `camera.yaw` is where the head looks, and the rig's turn counts
 --   CV4 with `movement_direction = "body"`, the stick's turn only
---   CV5 one mirror, a child, at the headset's world pose
+--   CV5 one mirror, a child, at the headset's world pose, marked as the player's `camera/lens`
 --   CV6 another player's copy gets no rig, mirror or binding
 --   CV7 a reload keeps one mirror, the binding and the turn so far, and it still follows
 --   CV8 leaving this client stops the mirror and takes the rig; coming back restores both
@@ -157,6 +157,9 @@ step(after(0.3), function(world)
     local me = carrier(world, "me")
     local mirrors = mirrors_of(world, me)
     suite.assert_test("CV5_one_mirror_a_child_of_the_player", #mirrors == 1, tostring(#mirrors))
+    local lens = world:get_entity(mirrors[1]:id()):get("camera/lens")
+    suite.assert_test("CV5_it_is_marked_as_the_players_lens", lens ~= nil and lens.entity == me:id(),
+        "lens=" .. tostring(lens and lens.entity))
     local rig = me:get("VmXrRig")
     local expect = Quat.mul_vec3(Quat.from_rotation_y(rig.yaw), head)
     local global = world:get_entity(mirrors[1]:id()).GlobalTransform:compute_transform()

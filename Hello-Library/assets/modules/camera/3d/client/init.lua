@@ -31,14 +31,15 @@ local function follow(cam, c3d)
     }
 end
 
-local function eye(cam, c3d)
+local function eye(carrier)
     return {
         Camera3d = {},
         Camera = { order = 0, is_active = true },
         Transform = {},
         IsDefaultUiCamera = true,
-        ["transform/follow"] = follow(cam, c3d),
+        ["transform/follow"] = follow(carrier:get("camera"), carrier:get("camera/3d")),
         ["camera/3d/eye"] = {},
+        ["camera/lens"] = { entity = carrier:id() },
     }
 end
 
@@ -74,7 +75,7 @@ app:add_systems(First, {
                 end
             end
             if not on then
-                commands:entity(e:id()):add_child(commands:spawn(eye(e:get("camera"), e:get("camera/3d"))):id())
+                commands:entity(e:id()):add_child(commands:spawn(eye(e)):id())
             end
         end
     end
@@ -111,7 +112,7 @@ app:add_systems(First, {
 }, function(released, all_eyes, own, commands)
     for _, e in ipairs(released:iter()) do
         if own:contains(e:get("core/net/owner")) and #all_eyes:iter_many(e:get("Children") or {}) == 0 then
-            commands:entity(e:id()):add_child(commands:spawn(eye(e:get("camera"), e:get("camera/3d"))):id())
+            commands:entity(e:id()):add_child(commands:spawn(eye(e)):id())
         end
     end
 end):in_set("camera/3d/resume")
@@ -173,5 +174,6 @@ return {
     },
     relationships = {
         ["camera/3d/view_of"] = { target = "camera/3d/viewed_by" },
+        ["camera/lens"] = { target = "camera/lenses" },
     },
 }

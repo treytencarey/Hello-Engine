@@ -77,6 +77,7 @@ app:add_systems(First, {
                 IsDefaultUiCamera = true,
                 ["transform/follow"] = {},
                 ["camera/vr/mirror"] = {},
+                ["camera/lens"] = { entity = e:id() },
             }):id()
             commands:entity(e:id()):add_child(mirror)
         end
@@ -222,4 +223,7 @@ end):in_set("camera/vr/removed")
 
 return {
     base = "camera",
+    relationships = {
+        ["camera/lens"] = { target = "camera/lenses" },
+    },
 }
