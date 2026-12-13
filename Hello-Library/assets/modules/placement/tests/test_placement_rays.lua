@@ -6,6 +6,7 @@
 --   R1 with nothing else in the way it lands on the collider
 --   R2 a visible mesh with no collider in the way is hit: it lands on the mesh
 --   R3 a mesh that is not pickable (`Pickable.is_hoverable = false`) is passed: it lands behind it
+--   R4 a fixed sensor ball in the way, with no mesh, is passed: it lands on the ground behind it
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -97,6 +98,18 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
 
     elseif phase == "unpickable" and (near(at(world), GROUND) or clock > 5) then
         T("R3_a_mesh_that_is_not_pickable_is_passed", near(at(world), GROUND), show(at(world)))
+        commands:spawn({
+            Transform = { translation = { x = 0, y = 0.75, z = -0.75 } },
+            RigidBody3d = "Fixed",
+            Collider3d = { ball = 0.4 },
+            Sensor3d = {},
+            ["core/net/sync"] = false,
+        })
+        step("sensor")
+
+    -- A collider counts from the physics step after it lands: a moment is long enough to be read.
+    elseif phase == "sensor" and clock > 0.5 then
+        T("R4_a_sensor_in_the_way_is_passed", near(at(world), GROUND), show(at(world)))
         phase = "done"
         suite.finish("PlacementRaysSuite")
     end

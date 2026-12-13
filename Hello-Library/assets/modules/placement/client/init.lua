@@ -142,7 +142,7 @@ app:add_systems(Update, {
                             return root ~= placed and root ~= me
                                 and not (pick ~= nil and pick:get("Pickable").is_hoverable == false)
                         end
-                        local hit = rapier:cast_ray(ray.origin, ray.direction, 100, true, { predicate = passes })
+                        local hit = rapier:cast_ray(ray.origin, ray.direction, 100, true, { predicate = passes, flags = "EXCLUDE_SENSORS" })
                         local far = hit ~= nil and hit.toi or nil
                         local mesh = ray_cast:cast_ray(ray, { visibility = "Visible", filter = passes })[1]
                         local near = mesh ~= nil and mesh.ray_mesh_hit.distance or nil

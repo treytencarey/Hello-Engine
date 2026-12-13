@@ -109,6 +109,29 @@ app:add_systems(Startup, { Commands }, function(commands)
         Transform = { translation = { x = 1900, y = 1, z = 0 } },
     })
     target(commands, "slowly seen", 19, 6)
+    -- a fixed sensor filling the room, as a safe area does: it hides nothing, though the look starts inside it
+    agent(commands, "in a sensor", 20)
+    target(commands, "across a sensor", 20, 10)
+    commands:spawn({
+        Transform = { translation = { x = 2000, y = 1, z = 0 } },
+        RigidBody3d = "Fixed",
+        Collider3d = { cuboid = { hx = 20, hy = 5, hz = 20 } },
+        Sensor3d = {},
+    })
+    -- and a wall that is no sensor still hides what is behind it inside one
+    agent(commands, "walled in a sensor", 21)
+    target(commands, "hidden in a sensor", 21, 10)
+    commands:spawn({
+        Transform = { translation = { x = 2100, y = 1, z = 0 } },
+        RigidBody3d = "Fixed",
+        Collider3d = { cuboid = { hx = 20, hy = 5, hz = 20 } },
+        Sensor3d = {},
+    })
+    commands:spawn({
+        Transform = { translation = { x = 2100, y = 1, z = 5 } },
+        RigidBody3d = "Fixed",
+        Collider3d = { cuboid = { hx = 5, hy = 5, hz = 0.5 } },
+    })
 end)
 
 local function named(world, name)
@@ -213,6 +236,9 @@ app:add_systems(Update, { World, Res[Time], Commands }, function(world, time, co
         suite.assert_test("P23_it_looks_from_its_eyes_at_a_targets_height", saw(world, "over walls", "beyond walls") ~= nil, "")
         suite.assert_test("P24_a_targets_own_body_does_not_hide_it", saw(world, "at a body", "with a body") ~= nil, "")
         suite.assert_test("P25_it_sees_what_is_at_its_nose", saw(world, "touching", "at its nose") ~= nil, "")
+        suite.assert_test("P30_a_sensor_hides_nothing", saw(world, "in a sensor", "across a sensor") ~= nil, "")
+        local walled = saw(world, "walled in a sensor", "hidden in a sensor")
+        suite.assert_test("P31_a_wall_inside_a_sensor_still_hides", walled == nil or walled.seen_at < time:elapsed_secs() - 0.5, "")
         commands:entity(target_of(world, "tail last"):id()):despawn()
         writes.blind, writes.slow, writes.deaf = 0, 0, 0
         commands:entity(target_of(world, "goes"):id()):remove("ai/perception/target")

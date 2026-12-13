@@ -34,7 +34,7 @@ Walking and jumping. The owning client moves its own player from input, relative
 | First (client) | `movement/copy` | A copy that isn't this client's own is kinematic, as it only follows the server; a player's arrives so and is left alone, and a body dynamic on the server turns kinematic here. This client's own body is never changed: the player mod turns it dynamic, so a game's player can wait for its map's colliders |
 | First (client) | `movement/shadow` | For another client's player, seed the shadow its Transform arrives in |
 | Update (client) | `movement/walk` | While a key is held (`any_of`), it polls: horizontal velocity from the held keys, turned by `camera.yaw`, at `speed`, or at `run` while run is held and `run` is set (a half-pushed stick moves at half of either). Letting go of a key (its `removed` edge) stands it still, and keys still held walk on. Vertical velocity is left to gravity and jumps |
-| Update (client) | `movement/ground` | Polls: a ray down from the origin, skipping the player's own body, adds or removes `movement/grounded` |
+| Update (client) | `movement/ground` | Polls: a ray down from the origin, skipping the player's own body and sensors, adds or removes `movement/grounded` |
 | Update (client) | `movement/jump` | On a jump press while grounded, straight up at `jump` |
 | Update (client) | `movement/follow` | Polls: another client's player eases toward its synced Transform |
 | First (client) | `movement/removed` | When `movement` is removed from an entity that stays, unbind; `movement/grounded` goes by `mod_registry` |
@@ -53,7 +53,7 @@ commands:entity(player):insert({ movement = { run = 12 } })
 
 - It does not turn the body. `facing/velocity` faces where the keys point, not where a push moves it, and opposite keys held together stand it still without turning.
 - One press is one jump: the jump reacts to the action's `added` edge, so a jump needs no cooldown.
-- The ground ray passes `{ exclude_rigid_body = <the player> }`: it starts inside the player's own capsule and would always find it.
+- The ground ray passes `{ exclude_rigid_body = <the player>, flags = "EXCLUDE_SENSORS" }`: it starts inside the player's own capsule and would always find it, and a sensor (a portal's ball, a trigger) holds nothing up, so a walker in the air inside one is not grounded.
 - `movement/ground` casts its ray through Rapier's `ReadRapierContext`, declared as a system parameter.
 - Not done yet: server-side movement for client prediction, which also needs the input actions synced.
-- The suite runs windowed: keys reach `input` through a window.
+- `movement/tests/test_movement.lua` runs windowed: keys reach `input` through a window. `movement/tests/test_movement_ground.lua`, headless, checks the ground ray against sensors.

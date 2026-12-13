@@ -53,6 +53,20 @@ app:add_systems(Startup, { Commands, Res[AssetServer] }, function(commands, asse
         RigidBody3d = "Fixed",
         Collider3d = { cuboid = { hx = 1, hy = 2, hz = 1 } },
     })
+    -- The same room filled by a fixed sensor, as a safe area fills one: floor, wall and solid as before.
+    floor_at(commands, 19, 20)
+    carrier(commands, "sensed", 19, 5, {})
+    commands:spawn({
+        Transform = { translation = { x = 3800, y = 2, z = 0 } },
+        RigidBody3d = "Fixed",
+        Collider3d = { cuboid = { hx = 1, hy = 2, hz = 1 } },
+    })
+    commands:spawn({
+        Transform = { translation = { x = 3800, y = 1.5, z = 0 } },
+        RigidBody3d = "Fixed",
+        Collider3d = { cuboid = { hx = 8, hy = 4, hz = 8 } },
+        Sensor3d = {},
+    })
 
     carrier(commands, "void", 3, 5, {})
 
@@ -196,7 +210,8 @@ app:add_systems(Update, { World, Res[Time], Res[AssetServer], Res["ai/nav/graph"
         step("baked")
 
     elseif phase == "baked" and #regions_of(world, "sliced") > 0 and #regions_of(world, "slow") > 0
-        and #regions_of(world, "two storeys") > 0 and #regions_of(world, "basement") > 0 then
+        and #regions_of(world, "two storeys") > 0 and #regions_of(world, "basement") > 0
+        and (#regions_of(world, "sensed") > 0 or clock > 5) then
         local cfg = named(world, "open"):get("ai/nav/volumes")
         suite.assert_test("V1_missing_fields_get_defaults_and_given_ones_stay",
             cfg.sample == true and cfg.cell == 1 and near(cfg.max_step, 0.45) and cfg.cost == 3 and near(cfg.settle, 0.35)
@@ -221,6 +236,17 @@ app:add_systems(Update, { World, Res[Time], Res[AssetServer], Res["ai/nav/graph"
         suite.assert_test("V4_an_obstacle_is_a_hole_the_ground_around_it_stays",
             #holed >= 2 and not covers(holed, 400, 0) and covers(holed, 396, 0) and covers(holed, 404, 4),
             "regions " .. #holed)
+        -- Each region as it lies in its own slot, so two slots compare.
+        local function shape(name, slot)
+            local out = {}
+            for _, r in ipairs(regions_of(world, name)) do
+                out[#out + 1] = string.format("%g %g %g %g %.3f", r.min_x - slot * 200, r.max_x - slot * 200, r.min_z, r.max_z, r.y)
+            end
+            table.sort(out)
+            return table.concat(out, "|")
+        end
+        suite.assert_test("V4c_a_sensor_filling_the_room_is_no_floor_wall_or_solid",
+            #holed > 0 and shape("sensed", 19) == shape("holed", 2), shape("sensed", 19))
         suite.assert_test("V5_no_floor_is_no_regions", #regions_of(world, "void") == 0 and not named(world, "void"):has("ai/nav/volumes/due"), "")
 
         local trusted = regions_of(world, "trusted")

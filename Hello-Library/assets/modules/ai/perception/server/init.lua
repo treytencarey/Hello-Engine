@@ -68,7 +68,7 @@ app:add_systems(Update, {
                     local eye = { x = at.x, y = at.y + p.eye_height, z = at.z }
                     local line = { x = to.x - eye.x, y = to.y + p.target_height - eye.y, z = to.z - eye.z }
                     local reach = Vec3.length(line) - p.target_margin
-                    if rapier:cast_ray(eye, Vec3.normalize_or_zero(line), reach, true, { exclude_rigid_body = a:id() }) == nil then
+                    if rapier:cast_ray(eye, Vec3.normalize_or_zero(line), reach, true, { exclude_rigid_body = a:id(), flags = "EXCLUDE_SENSORS" }) == nil then
                         seen[#seen + 1] = { entity = t:id(), at = { x = to.x, y = to.y, z = to.z }, seen_at = now }
                     end
                 end

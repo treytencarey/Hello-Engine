@@ -82,7 +82,7 @@ end)
 -- climb. A little past the cell's edge, as a wall lined up with the grid has its faces on those edges.
 local function blocked(rapier, x, y, z, cell)
     for _, dir in ipairs({ { x = 1, y = 0, z = 0 }, { x = -1, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = 0, y = 0, z = -1 } }) do
-        if rapier:cast_ray({ x = x, y = y, z = z }, dir, cell * 0.55, true, { flags = "ONLY_FIXED" }) ~= nil then
+        if rapier:cast_ray({ x = x, y = y, z = z }, dir, cell * 0.55, true, { flags = "ONLY_FIXED | EXCLUDE_SENSORS" }) ~= nil then
             return true
         end
     end
@@ -156,7 +156,7 @@ app:add_systems(Update, {
                     -- into what is left inside it. An `ORIENTED` one does have an inside, for a point
                     -- query to ask about at `wall_height`, clear of what the floor itself is the top of.
                     local hit = y > bottom and rapier:cast_ray({ x = x, y = y, z = z }, { x = 0, y = -1, z = 0 }, y - bottom,
-                        not job.inside, { flags = "ONLY_FIXED" }) or nil
+                        not job.inside, { flags = "ONLY_FIXED | EXCLUDE_SENSORS" }) or nil
 
                     local more = false
                     if hit ~= nil and job.inside then
@@ -172,7 +172,7 @@ app:add_systems(Update, {
                             -- Blocked, not left out: a blocked floor stays a level to its neighbours, so a
                             -- point that only touches a face takes nothing from the cells beside it.
                             local at = height + v.wall_height
-                            if #rapier:intersect_point({ x = x, y = at, z = z }, { flags = "ONLY_FIXED" }) > 0 or blocked(rapier, x, at, z, v.cell) then
+                            if #rapier:intersect_point({ x = x, y = at, z = z }, { flags = "ONLY_FIXED | EXCLUDE_SENSORS" }) > 0 or blocked(rapier, x, at, z, v.cell) then
                                 job.grid.blocked[job.iz][job.ix][#floors] = true
                             end
                         end

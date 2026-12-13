@@ -33,7 +33,7 @@ It writes both lists of `ai/agent/memory`, and nothing else does: `seen = { { en
 
 | Schedule | Set | Purpose |
 |----------|-------|---------|
-| Update | `ai/perception/see` | On a changed `ai/agent/tick`: what is in range, inside the cone and not behind anything is seen; what it no longer sees stays until `forget_seen_after` or its entity goes |
+| Update | `ai/perception/see` | On a changed `ai/agent/tick`: what is in range, inside the cone and not behind anything but a sensor is seen; what it no longer sees stays until `forget_seen_after` or its entity goes |
 
 It observes `ai/noisemaker/sound`: a sound within `hearing_range` times its `loudness` is heard. Old sounds are dropped then, so a list may hold sounds past `forget_sound_after` until the next one arrives: a reader looks at `heard_at`.
 
@@ -49,3 +49,4 @@ commands:entity(barrel):patch({ ["ai/perception/target"] = {} })
 - Two sounds landing in one frame both stay, as the observer writes through its row.
 - A collider counts only from the physics step after it lands, so a wall arriving this frame hides nothing from a look this frame.
 - Its look skips the agent's own body, so eyes inside the capsule see out.
+- Its look passes `flags = "EXCLUDE_SENSORS"`: a sensor (a `collision_trigger`, a portal's ball, a safe area filling a room) hides nothing, and a look from inside one would stop at 0. Only a collider that is not a sensor hides a target.

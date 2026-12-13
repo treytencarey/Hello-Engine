@@ -164,7 +164,7 @@ app:add_systems(Update, {
             local m = e:get("movement")
             local at = e:get("Transform").translation
             local hit = m.ground ~= nil
-                and rapier:cast_ray(at, { x = 0, y = -1, z = 0 }, m.ground, true, { exclude_rigid_body = e:id() }) ~= nil
+                and rapier:cast_ray(at, { x = 0, y = -1, z = 0 }, m.ground, true, { exclude_rigid_body = e:id(), flags = "EXCLUDE_SENSORS" }) ~= nil
             if hit and not e:has("movement/grounded") then
                 commands:entity(e:id()):insert({ ["movement/grounded"] = {} })
             elseif not hit and e:has("movement/grounded") then
