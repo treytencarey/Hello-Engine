@@ -63,10 +63,10 @@ end
 
 -- The status lines for this client's own body.
 local function status(carrier, now)
-    local rig = carrier:get("vr/avatar/rig")
+    local rig = carrier:get("avatar/rig")
     local rig_line, unmapped_line
     if rig and rig.ready then
-        rig_line = string.format("Rig: found, %d bones", #(carrier:get("vr/avatar/rig/bones") or {}))
+        rig_line = string.format("Rig: found, %d bones", #(carrier:get("avatar/rig/bones") or {}))
         unmapped_line = #rig.unmapped > 0 and ("Unmapped: " .. table.concat(rig.unmapped, ", ")) or "Unmapped: none"
     elseif rig and rig.ready == false then
         rig_line, unmapped_line = "Rig: none, " .. tostring(rig.error), ""
@@ -103,7 +103,7 @@ end
 -- The headset's height above the body's floor in world metres, as the tracking floor is the body's,
 -- with the rig and the model's placing; nil without a tracked body.
 local function head_height(e, models)
-    local rig = e:get("vr/avatar/rig")
+    local rig = e:get("avatar/rig")
     local pose = e:get("vr/avatar/pose/live") or e:get("vr/avatar/pose")
     local model = e:has("Children") and models:iter_many(e:get("Children"))[1]
     if rig and rig.ready and pose and pose.h and model then
@@ -252,7 +252,7 @@ app:add_systems(Update, {
     Query[{ with = { Mut["vr/avatar/panel/view"], Mut["sidebar/panel"] } }],
     Query[{
         with = { "vr/avatar/panel", "vr/avatar/panel/state" },
-        optional = { "vr/avatar", "vr/avatar/rig", "vr/avatar/rig/bones", "vr/avatar/pose", "vr/avatar/pose/live",
+        optional = { "vr/avatar", "avatar/rig", "avatar/rig/bones", "vr/avatar/pose", "vr/avatar/pose/live",
             "vr/avatar/calibration", "camera/vr/lift" },
     }],
     Query[{ with = { "sidebar/panel/scroll" } }],
@@ -398,7 +398,7 @@ app:add_systems(Update, {
     Res[Time],
     Query[{
         with = { "vr/avatar/panel", Mut["vr/avatar/panel/state"], "Transform" },
-        optional = { "vr/avatar/rig", "vr/avatar/pose/live", "vr/avatar/pose", "Children" },
+        optional = { "avatar/rig", "vr/avatar/pose/live", "vr/avatar/pose", "Children" },
     }],
     Query[{ with = { "animation/model", "Transform" } }],
     Commands,
@@ -441,7 +441,7 @@ app:add_systems(First, {
     Query[{
         changed = { "vr/avatar/panel/state" },
         with = { "vr/avatar/panel", "Transform" },
-        optional = { "camera/vr", "camera/vr/lift", "vr/avatar/rig", "vr/avatar/pose/live", "vr/avatar/pose",
+        optional = { "camera/vr", "camera/vr/lift", "avatar/rig", "vr/avatar/pose/live", "vr/avatar/pose",
             "vr/avatar/calibration", "Children" },
     }],
     Query[{ removed = { "vr/avatar/panel" } }],

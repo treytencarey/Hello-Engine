@@ -37,6 +37,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         ["zz/player"] = {},
         ["vr/input"] = {},
         ["vr/avatar"] = {},
+        avatar = {},
         ["core/net/owner"] = world_net,
         ["core/net/sync"] = { Transform = { authority = "client" } },
         Transform = { translation = { x = 5, y = 0, z = 0 }, rotation = Quat.from_rotation_y(0.3) },
@@ -46,6 +47,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
     commands:spawn({
         ["zz/copy"] = {},
         ["vr/avatar"] = {},
+        avatar = {},
         ["vr/avatar/pose"] = {
             h = { p = { x = 0, y = 1.6, z = 0 }, r = IDENTITY },
             cl = { p = { x = -0.2, y = 1, z = -0.3 }, r = IDENTITY },

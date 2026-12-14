@@ -1,5 +1,5 @@
 ---
-depends_on: [vr/avatar, vr/avatar/rig]
+depends_on: [vr/avatar, avatar/rig, avatar/arms]
 conflicts_with: []
 exposes: [vr/avatar/debug]
 keywords: [avatar, vr, debug, skeleton, gizmos, ik, poles]
@@ -7,7 +7,7 @@ keywords: [avatar, vr, debug, skeleton, gizmos, ik, poles]
 
 # vr/avatar/debug
 
-The avatar's solve drawn with Bevy's gizmos, on this client only: each posed bone as a line from the bone above it (fingers in orange), the pose's head and hand targets as spheres turned as they are, and each elbow's pole (`vr/avatar/arms/poles`) as a sphere with a line from its upper arm. Drawn each frame from the body's rig handles (`vr/avatar/rig/bones`), not spawned, so nothing is added to the model and there is nothing to clean up. Client only, never synced: the Avatar panel (`vr/avatar/panel`) puts it on this client's own player.
+The avatar's solve drawn with Bevy's gizmos, on this client only: each posed bone as a line from the bone above it (fingers in orange), the pose's head and hand targets as spheres turned as they are, and each elbow's pole (`avatar/arms/poles`) as a sphere with a line from its upper arm. Drawn each frame from the body's rig handles (`avatar/rig/bones`), not spawned, so nothing is added to the model and there is nothing to clean up. Client only, never synced: the Avatar panel (`vr/avatar/panel`) puts it on this client's own player.
 
 ## Components
 

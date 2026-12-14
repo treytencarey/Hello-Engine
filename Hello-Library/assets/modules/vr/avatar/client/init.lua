@@ -1,21 +1,16 @@
 -- The client half: this client's own player turns its headset and controllers into a pose in the
--- body's own space, and sends it; another client's player eases toward the pose that arrives. Once a
--- pose says the body is tracked, `vr/avatar/rig` finds the bones of the model `animation` draws.
---
--- vr/avatar/rig: added here on the first tracked pose, and taken off with `vr/avatar`; the rig mod
--- finds the skeleton and links its bones
+-- body's own space, and sends it; another client's player eases toward the pose that arrives. On
+-- every client the pose asks `avatar` for the hands (`avatar/hands["vr/avatar"]`), which brings the
+-- rig (`avatar/rig`) and the arms and fingers; the head, spine and legs are this mod's own parts.
 --
 -- vr/avatar/solver = {
---     w_head, w_arm_l, w_arm_r, w_legs = <how much tracking holds each part, fading in and out>,
---     posed = <whether the parts pose the body this frame: its rig found, its pose there, and within
---         `detail.body` of a camera and seen, or this client's own>,
---     size = <the model's scale in the world times its calibration, this frame>,
---     floor = <the height of the model's origin in the world, this frame>,
+--     w_head, w_legs = <how much tracking holds the head and the legs, fading in and out>,
 --     revision = <the rig these were kept for>,
--- }: read by the part mods, which pose the body after this
+-- }: read by the part mods, which pose the body after this, with `avatar/solver`'s `posed`, `size`
+--     and `floor`
 --
--- vr/avatar/spine, vr/avatar/legs, vr/avatar/arms, vr/avatar/fingers: the part mods, added with the
---     rig when the body has none, so a game's own tuning stays, and taken off with `vr/avatar`
+-- vr/avatar/spine, vr/avatar/legs: the part mods, added with the first tracked pose when the body
+--     has none, so a game's own tuning stays, and taken off with `vr/avatar`
 --
 -- vr/avatar/pose/live = <a pose, as `vr/avatar/pose`, every frame, for this client's own body>
 --
@@ -25,7 +20,7 @@
 --     seen = <when the last headset pose arrived>,
 -- }
 
-local Skeleton = require("modules/vr/avatar/shared/skeleton.lua")
+local Skeleton = require("modules/avatar/shared/skeleton.lua")
 local AnimationSystems = require("bevy::app::AnimationSystems")
 local bevy = require("bevy::prelude")
 local Quat = require("bevy::math::Quat")
@@ -34,9 +29,6 @@ local TransformSystems = require("bevy::transform::TransformSystems")
 local Vec3 = require("bevy::math::Vec3")
 local VrInputRaw = require("hello::vr_messages::VrInputRaw")
 local VrPoseInput = require("hello::vr_messages::VrPoseInput")
-
--- The part mods, in the order they pose a body.
-local PARTS = { "vr/avatar/spine", "vr/avatar/legs", "vr/avatar/arms", "vr/avatar/fingers" }
 
 local function mine(own, e)
     return e:has("core/net/owner") and own:contains(e:get("core/net/owner"))
@@ -226,15 +218,51 @@ app:add_systems(Update, {
     end
 end):in_set("vr/avatar/pose/ease")
 
--- A desktop player's avatar pays for no rig: the rig comes with the first tracked pose.
+-- The headset is one asker of `avatar`'s: on every client, once a pose tracks anything, the body's
+-- `avatar/hands["vr/avatar"]` places each tracked controller's hand and closes its fingers by its
+-- trigger and grip, at priority 10, so a game's request at the default 0 never moves a tracked hand.
+-- The pose is already in the body's own space, as a request's place is. `by` gives the arms' poles
+-- the body's yaw. A controller lost leaves its hand to other requests, or to the clip.
+app:add_systems(PostUpdate, {
+    Query[{
+        with = { "vr/avatar", "avatar" },
+        optional = { "vr/avatar/pose", "vr/avatar/pose/live", Mut["avatar/hands"] },
+    }],
+    Commands,
+}, function(bodies, commands)
+    for _, e in ipairs(bodies:iter_mut()) do
+        local pose = e:get("vr/avatar/pose/live") or e:get("vr/avatar/pose")
+        local conf = pose and pose.conf or {}
+        local tracked = (conf.h or 0) > 0 or (conf.l or 0) > 0 or (conf.r or 0) > 0
+        local entry
+        if tracked then
+            entry = { priority = 10, by = pose.by }
+            if (conf.l or 0) > 0 and pose.cl then
+                entry.left = { p = pose.cl.p, r = pose.cl.r, curl = pose.fl }
+            end
+            if (conf.r or 0) > 0 and pose.cr then
+                entry.right = { p = pose.cr.p, r = pose.cr.r, curl = pose.fr }
+            end
+        end
+        if e:has("avatar/hands") then
+            if entry ~= nil or e:get("avatar/hands")["vr/avatar"] ~= nil then
+                e:get_mut("avatar/hands")["vr/avatar"] = entry
+            end
+        elseif entry then
+            commands:entity(e:id()):insert({ ["avatar/hands"] = { ["vr/avatar"] = entry } })
+        end
+    end
+end):in_set("vr/avatar/hands"):after("vr/avatar/pose/write"):after(AnimationSystems):before("avatar/solve")
+
+-- The headset's own parts come with the first tracked pose, a part only where the body has none, so a
+-- game's own tuning stays. The rig and the arms and fingers are `avatar`'s, which its request brings.
 app:add_systems(First, {
     Query[{
         ["or"] = {
             changed = { "vr/avatar/pose", "vr/avatar/pose/live" },
         },
         with = { "vr/avatar" },
-        optional = { "vr/avatar/pose", "vr/avatar/pose/live", "vr/avatar/rig", "vr/avatar/spine", "vr/avatar/legs",
-            "vr/avatar/arms", "vr/avatar/fingers", "lod" },
+        optional = { "vr/avatar/pose", "vr/avatar/pose/live", "vr/avatar/solver", "vr/avatar/spine", "vr/avatar/legs" },
     }],
     Commands,
 }, function(posed, commands)
@@ -242,30 +270,24 @@ app:add_systems(First, {
         local pose = e:get("vr/avatar/pose/live") or e:get("vr/avatar/pose")
         local conf = pose.conf or {}
         local tracked = (conf.h or 0) > 0 or (conf.l or 0) > 0 or (conf.r or 0) > 0
-        if tracked and not e:has("vr/avatar/rig") then
-            commands:entity(e:id()):insert({
-                ["vr/avatar/rig"] = {},
-                ["vr/avatar/solver"] = {},
-            })
-        end
-        -- a game may have set a part's own tuning on the body already
-        for _, part in ipairs(PARTS) do
-            if tracked and not e:has(part) then
-                commands:entity(e:id()):insert({ [part] = {} })
+        if tracked then
+            local add = {}
+            if not e:has("vr/avatar/solver") then add["vr/avatar/solver"] = {} end
+            if not e:has("vr/avatar/spine") then add["vr/avatar/spine"] = {} end
+            if not e:has("vr/avatar/legs") then add["vr/avatar/legs"] = {} end
+            if next(add) ~= nil then
+                commands:entity(e:id()):insert(add)
             end
-        end
-        -- like a required component, it stays when `vr/avatar` goes: another mod may read it
-        if tracked and not e:has("lod") then
-            commands:entity(e:id()):insert({ lod = {} })
         end
     end
 end):in_set("vr/avatar/attach")
 
--- `vr/avatar` taken off a player that stays: its rig goes, a calibrated body goes back to the
--- model's own size, and a crouch it started ends. The registry takes the rest.
+-- `vr/avatar` taken off a player that stays: its request goes, so the hands fade to what others ask
+-- or to the clip; a calibrated body goes back to the model's own size; a crouch it started ends; its
+-- parts go. The registry takes the rest.
 app:add_systems(First, {
-    Query[{ removed = { "vr/avatar" }, optional = { "vr/avatar/rig", "vr/avatar/rig/bones", "animation/action" } }],
-    Query[{ with = { "vr/avatar/rig/bone" } }],
+    Query[{ removed = { "vr/avatar" }, optional = { "avatar/rig/bones", "animation/action", "avatar/hands" } }],
+    Query[{ with = { "avatar/rig/bone" } }],
     Query[{ with = { Mut["Transform"] } }],
     Commands,
 }, function(removed, handles, nodes, commands)
@@ -276,114 +298,108 @@ app:add_systems(First, {
         if action and action.state == "crouch" then
             carrier:remove("animation/action")
         end
-        for _, h in ipairs(handles:iter_many(e:get("vr/avatar/rig/bones") or {})) do
-            local link = h:get("vr/avatar/rig/bone")
+        if e:has("avatar/hands") then
+            carrier:entry("avatar/hands"):and_modify(function(hands)
+                hands["vr/avatar"] = nil
+            end)
+        end
+        for _, h in ipairs(handles:iter_many(e:get("avatar/rig/bones") or {})) do
+            local link = h:get("avatar/rig/bone")
             local top = link.role == "Top" and nodes:iter_many_mut({ link.entity })[1]
             if top then
                 local t = top:get_mut("Transform")
                 t.translation, t.scale = link.rest_p, link.rest_scale
             end
         end
-        if e:has("vr/avatar/rig") then
-            carrier:try_remove("vr/avatar/rig")
-        end
-        for _, part in ipairs(PARTS) do
-            carrier:try_remove(part)
-        end
+        carrier:try_remove("vr/avatar/spine")
+        carrier:try_remove("vr/avatar/legs")
         ::next_carrier::
     end
 end):in_set("vr/avatar/removed")
 
--- Motion, so it polls: the clip rewrites every bone each frame. After the clip has sampled this
--- frame's pose and before the parts: how much tracking holds each part, the body's size and floor,
--- and a calibration's growth, which every part reads; and whether the parts pose the body at all. A
--- body whose model is being looked at again plays the clip until its rig is found anew.
+-- Motion, so it polls: the clip rewrites every bone each frame. Before `avatar` reads the body's
+-- size: a calibrated player's body grows to its height, about the floor, on every client, the top
+-- node grown about the model's origin. Every length the rig measured is the model's own, so the parts
+-- work at the model's scale in the world times that.
+app:add_systems(PostUpdate, {
+    Query[{
+        with = { "vr/avatar", "avatar/rig", "avatar/rig/bones" },
+        without = { "avatar/rig/settle" },
+        optional = { "vr/avatar/calibration" },
+    }],
+    Query[{ with = { "avatar/rig/bone" } }],
+    Query[{ with = { Mut["Transform"] }, without = { "vr/avatar", "animation/model" } }],
+}, function(bodies, handles, nodes)
+    for _, e in ipairs(bodies:iter()) do
+        if not e:get("avatar/rig").ready then goto next_body end
+        do
+            local calibration = e:get("vr/avatar/calibration")
+            local grow = calibration and calibration.scale or 1
+            for _, h in ipairs(handles:iter_many(e:get("avatar/rig/bones"))) do
+                local top = h:get("avatar/rig/bone")
+                local node = top.role == "Top" and nodes:iter_many_mut({ top.entity })[1]
+                if node then
+                    local scale = Vec3.mul(top.rest_scale, Vec3.splat(grow))
+                    local translation = Vec3.mul(top.rest_p, Vec3.splat(grow))
+                    local t = node:get("Transform")
+                    if Vec3.distance(t.scale, scale) > 1e-7 or Vec3.distance(t.translation, translation) > 1e-6 then
+                        local w = node:get_mut("Transform")
+                        w.scale, w.translation = scale, translation
+                    end
+                end
+            end
+        end
+        ::next_body::
+    end
+end):in_set("vr/avatar/grow"):after(AnimationSystems):before("avatar/solve")
+
+-- Motion, so it polls. After `avatar`'s solve has said whether the body is posed and found its size
+-- and floor, before the headset's parts: how much tracking holds the head and the legs, and the
+-- crouch. A body whose model is being looked at again plays the clip until its rig is found anew.
 app:add_systems(PostUpdate, {
     Res[Time],
     Query[{
-        with = { "vr/avatar", "vr/avatar/rig", Mut["vr/avatar/solver"], "Transform", "Children" },
-        without = { "vr/avatar/rig/settle" },
-        optional = { "vr/avatar/pose", "vr/avatar/pose/live", "core/net/owner", "animation/playing", "vr/avatar/calibration",
-            "animation", "animation/action", "lod/view", "vr/avatar/rig/bones" },
+        with = { "vr/avatar", "avatar", "avatar/rig", "avatar/solver", Mut["vr/avatar/solver"], "Transform" },
+        without = { "avatar/rig/settle" },
+        optional = { "vr/avatar/pose", "vr/avatar/pose/live", "core/net/owner", "animation/playing", "animation",
+            "animation/action", "avatar/rig/bones" },
     }],
-    Query[{ with = { "animation/model", "Transform" } }],
-    -- the top and the spine's handles: the top is grown, the hips' height says when to crouch
-    Query[{
-        with = { "vr/avatar/rig/bone" },
-        without = { "vr/avatar/rig/arm", "vr/avatar/rig/leg", "vr/avatar/rig/finger" },
-        optional = { "vr/avatar/rig/spine" },
-    }],
-    Query[{
-        with = { Mut["Transform"] },
-        without = { "vr/avatar", "animation/model" },
-    }],
+    -- the spine's handles: the hips' height says when to crouch
+    Query[{ with = { "avatar/rig/bone", "avatar/rig/spine" } }],
     Query[{ with = { "core/net", "core/net/owns" } }],
     Commands,
-}, function(time, carriers, models, handles, nodes, own, commands)
+}, function(time, carriers, handles, own, commands)
     local dt = time:delta_secs()
     for _, e in ipairs(carriers:iter_mut()) do
         local memo = e:get_mut("vr/avatar/solver")
-        local rig = e:get("vr/avatar/rig")
+        local body = e:get("avatar/solver")
+        local rig = e:get("avatar/rig")
         local pose = e:get("vr/avatar/pose/live") or e:get("vr/avatar/pose")
-        local model = models:iter_many(e:get("Children"))[1]
-        local avatar = e:get("vr/avatar")
-        -- another player's body only within `detail.body` of a camera and seen last frame (`lod`);
-        -- farther or out of view, the clip alone
-        local view = e:get("lod/view")
-        local far = view and not mine(own, e) and (view.distance > avatar.detail.body or not view.seen)
-        if not rig.ready or pose == nil or pose.h == nil or model == nil or far then
-            if memo.posed ~= false then
-                memo.posed = false
-            end
+        if not body.posed or pose == nil or pose.h == nil then
             goto next_carrier
         end
         do
-            local top, hips
-            for _, h in ipairs(handles:iter_many(e:get("vr/avatar/rig/bones") or {})) do
-                local link = h:get("vr/avatar/rig/bone")
-                if link.role == "Top" then
-                    top = link
-                elseif link.role == "Hips" then
-                    hips = h:get("vr/avatar/rig/spine")
+            local hips
+            for _, h in ipairs(handles:iter_many(e:get("avatar/rig/bones") or {})) do
+                if h:get("avatar/rig/bone").role == "Hips" then
+                    hips = h:get("avatar/rig/spine")
                 end
             end
-            if top == nil or hips == nil then
-                memo.posed = false
+            if hips == nil then
                 goto next_carrier
             end
-            local root, placed = e:get("Transform"), model:get("Transform")
-
+            local vr = e:get("vr/avatar")
+            local times = e:get("avatar").fade
             if memo.revision ~= rig.revision then
                 memo.revision = rig.revision
-                memo.w_head, memo.w_arm_l, memo.w_arm_r, memo.w_legs = 0, 0, 0, 0
+                memo.w_head, memo.w_legs = 0, 0
             end
             local conf = pose.conf
-            memo.w_head = fade(memo.w_head, confidence(conf.h) * avatar.weights.head, dt, avatar.fade)
-            memo.w_arm_l = fade(memo.w_arm_l, confidence(conf.l) * avatar.weights.arms, dt, avatar.fade)
-            memo.w_arm_r = fade(memo.w_arm_r, confidence(conf.r) * avatar.weights.arms, dt, avatar.fade)
+            memo.w_head = fade(memo.w_head, confidence(conf.h) * vr.weights.head, dt, times)
             -- the legs stand while the clip would: walking, jumping and falling are its own
             local playing = e:get("animation/playing")
             local standing = playing == nil or playing.state == "idle"
-            memo.w_legs = fade(memo.w_legs or 0, standing and confidence(conf.h) or 0, dt, avatar.fade)
-
-            -- A calibrated player's body grows to its height, about the floor, on every client: the top
-            -- node grown about the model's origin. Every length the rig measured is the model's own, so
-            -- the parts work at the model's scale in the world times that.
-            local calibration = e:get("vr/avatar/calibration")
-            local grow = calibration and calibration.scale or 1
-            local node = nodes:iter_many_mut({ top.entity })[1]
-            if node then
-                local scale = Vec3.mul(top.rest_scale, Vec3.splat(grow))
-                local translation = Vec3.mul(top.rest_p, Vec3.splat(grow))
-                local t = node:get("Transform")
-                if Vec3.distance(t.scale, scale) > 1e-7 or Vec3.distance(t.translation, translation) > 1e-6 then
-                    local w = node:get_mut("Transform")
-                    w.scale, w.translation = scale, translation
-                end
-            end
-            local base_y = root.translation.y + Quat.mul_vec3(root.rotation, Vec3.mul(root.scale, placed.translation)).y
-            local size = root.scale.y * placed.scale.y * grow
-            memo.posed, memo.size, memo.floor = true, size, base_y
+            memo.w_legs = fade(memo.w_legs or 0, standing and confidence(conf.h) or 0, dt, times)
 
             -- A head lowered past `crouch_at` of standing plays the model's crouch, when it has one:
             -- decided by the client moving the body, which every copy plays through `animation/playing`.
@@ -393,9 +409,10 @@ app:add_systems(PostUpdate, {
             if clips and clips.crouch and mine(own, e) then
                 local action = e:get("animation/action")
                 local ours = action ~= nil and action.state == "crouch"
-                local head = Skeleton.placed(root, pose.h)
+                local head = Skeleton.placed(e:get("Transform"), pose.h)
+                local size, base_y = body.size, body.floor
                 local share = (head.p.y - rig.measure.spine_len * size - base_y) / (hips.height * size)
-                local line = avatar.legs.crouch_at + (ours and 0.05 or 0)
+                local line = vr.legs.crouch_at + (ours and 0.05 or 0)
                 local crouch = memo.w_head > 0.5 and share < line
                 if crouch and action == nil then
                     commands:entity(e:id()):insert({ ["animation/action"] = { state = "crouch", speed = 1 } })
@@ -406,4 +423,5 @@ app:add_systems(PostUpdate, {
         end
         ::next_carrier::
     end
-end):in_set("vr/avatar/solve"):after("vr/avatar/pose/write"):after(AnimationSystems):before(TransformSystems.Propagate)
+end):in_set("vr/avatar/solve"):after("avatar/solve"):after("vr/avatar/pose/write"):after(AnimationSystems)
+    :before(TransformSystems.Propagate)

@@ -25,6 +25,7 @@ local function body(commands, k)
     commands:spawn({
         ["zz/body"] = {},
         ["vr/avatar"] = {},
+        avatar = {},
         ["vr/avatar/pose"] = {
             h = { p = { x = 0, y = 0.7, z = 0.03 }, r = IDENTITY },
             cl = { p = { x = 0.35, y = 0.35, z = 0.2 }, r = IDENTITY },
@@ -35,7 +36,7 @@ local function body(commands, k)
             conf = { h = 2, l = 2, r = 2 },
         },
         animation = {
-            model = "modules/vr/avatar/tests/fixtures/humanoid_ue",
+            model = "modules/avatar/tests/fixtures/humanoid_ue",
             scene = ".gltf#Scene0",
             clips = { idle = ".gltf#Animation0" },
         },
@@ -56,8 +57,8 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
 end)
 
 -- each system's set, in the order they run
-local PARTS = { "vr/avatar/solve", "vr/avatar/legs/plan", "vr/avatar/spine", "vr/avatar/legs", "vr/avatar/arms",
-    "vr/avatar/fingers", "lod/view" }
+local PARTS = { "vr/avatar/hands", "vr/avatar/grow", "avatar/solve", "vr/avatar/solve", "vr/avatar/legs/plan", "avatar/torso", "vr/avatar/legs", "avatar/arms",
+    "avatar/fingers", "lod/view" }
 
 local function rows(store, n, label)
     local got = {}
@@ -96,8 +97,8 @@ app:add_systems(Update, { World, Commands, Res[DiagnosticsStore] }, function(wor
     if waiting then
         -- counted only while waiting, so the measured frames carry no reads of the driver's
         local ready = 0
-        for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "vr/avatar/rig" } })) do
-            local rig = e:get("vr/avatar/rig")
+        for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "avatar/rig" } })) do
+            local rig = e:get("avatar/rig")
             if rig and rig.ready then ready = ready + 1 end
         end
         if ready == n then

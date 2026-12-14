@@ -1,6 +1,7 @@
 -- The hips, spine, neck and head of a tracked body, from the tracked head alone. Reads its bones
--- through the body's rig handles (`vr/avatar/rig`). Client only, never synced: `vr/avatar` adds it
--- with the rig and takes it off with itself.
+-- through the body's rig handles (`avatar/rig`), and the body's size and floor from `avatar/solver`.
+-- Client only, never synced: `vr/avatar` adds it with the first tracked pose and takes it off with
+-- itself.
 --
 -- Turning the whole body with the headset makes it spin at every glance; turning only the head
 -- makes an owl; putting the hips under the headset slides them forward at every lean. So the head's
@@ -20,7 +21,7 @@
 
 local AnimationSystems = require("bevy::app::AnimationSystems")
 local Quat = require("bevy::math::Quat")
-local Skeleton = require("modules/vr/avatar/shared/skeleton.lua")
+local Skeleton = require("modules/avatar/shared/skeleton.lua")
 local TransformHelper = require("bevy::transform::helper::TransformHelper")
 local TransformSystems = require("bevy::transform::TransformSystems")
 local Vec3 = require("bevy::math::Vec3")
@@ -118,11 +119,11 @@ end
 -- before the legs and arms, which hang from what this writes, and before propagation.
 app:add_systems(PostUpdate, {
     Query[{
-        with = { "vr/avatar/spine", "vr/avatar", "vr/avatar/rig", "vr/avatar/rig/bones", "vr/avatar/solver", "Transform" },
-        without = { "vr/avatar/rig/settle" },
+        with = { "vr/avatar/spine", "vr/avatar", "avatar/rig", "avatar/rig/bones", "avatar/solver", "vr/avatar/solver", "Transform" },
+        without = { "avatar/rig/settle" },
         optional = { "vr/avatar/pose", "vr/avatar/pose/live", "vr/avatar/legs/hold", "animation/playing", "core/net/owner" },
     }],
-    Query[{ with = { "vr/avatar/rig/bone", "vr/avatar/rig/spine" } }],
+    Query[{ with = { "avatar/rig/bone", "avatar/rig/spine" } }],
     Query[{ with = { Mut["Transform"] }, optional = { "ChildOf" }, without = { "vr/avatar", "animation/model" } }],
     Query[{ with = { "core/net", "core/net/owns" } }],
     TransformHelper,
@@ -131,16 +132,17 @@ app:add_systems(PostUpdate, {
         return Skeleton.global(helper:compute_global_transform(entity)[1])
     end
     for _, body in ipairs(bodies:iter()) do
+        local shared = body:get("avatar/solver")
         local memo = body:get("vr/avatar/solver")
         local pose = body:get("vr/avatar/pose/live") or body:get("vr/avatar/pose")
-        if not memo.posed or pose == nil or pose.h == nil then
+        if not shared.posed or pose == nil or pose.h == nil or memo.w_head == nil then
             goto next_body
         end
         do
-            local list = handles:iter_many(body:get("vr/avatar/rig/bones"))
+            local list = handles:iter_many(body:get("avatar/rig/bones"))
             local ids, links = {}, {}
             for i, h in ipairs(list) do
-                links[i] = h:get("vr/avatar/rig/bone")
+                links[i] = h:get("avatar/rig/bone")
                 ids[i] = links[i].entity
             end
             local rows = nodes:iter_many_mut(ids)
@@ -155,7 +157,7 @@ app:add_systems(PostUpdate, {
                 goto next_body
             end
             for i, row in ipairs(rows) do
-                local t, part = row:get("Transform"), list[i]:get("vr/avatar/rig/spine")
+                local t, part = row:get("Transform"), list[i]:get("avatar/rig/spine")
                 bones[i] = {
                     entity = row:id(),
                     parent = row:get("ChildOf"),
@@ -175,9 +177,9 @@ app:add_systems(PostUpdate, {
             if memo.w_head > 0.001 then
                 solve(s, at, tune, Skeleton.placed(root, pose.h), Skeleton.facing(root, pose.by).rotation,
                     memo.w_head * avatar.weights.torso, {
-                        size = memo.size,
-                        floor = memo.floor,
-                        spine_len = body:get("vr/avatar/rig").measure.spine_len,
+                        size = shared.size,
+                        floor = shared.floor,
+                        spine_len = body:get("avatar/rig").measure.spine_len,
                         hold = body:get("vr/avatar/legs/hold"),
                         -- crouching, the clip holds the hips; the spine, head and arms still follow
                         keep = playing ~= nil and playing.state == "crouch",
@@ -196,7 +198,7 @@ app:add_systems(PostUpdate, {
         end
         ::next_body::
     end
-end):in_set("vr/avatar/spine"):after("vr/avatar/legs/plan"):after(AnimationSystems)
+end):in_set("avatar/torso"):after("vr/avatar/legs/plan"):after("vr/avatar/solve"):after(AnimationSystems)
     :before(TransformSystems.Propagate)
 
 return {

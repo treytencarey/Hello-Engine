@@ -13,6 +13,10 @@
 --       not all taken at the wrist
 --   AS8 the head looks where the headset looks and the hips face where the body faces, though the
 --       first tracked frame looked aside, read against untracked copies
+--   AS9 the headset asks `avatar` for the hands: `avatar/hands["vr/avatar"]` at priority 10, each
+--       controller's place and its curls
+--   AS10 a game's request at priority 0 never moves a tracked hand
+--   AS11 `vr/avatar` taken off hands the right hand over to the game's request, and the left arm to the clip
 -- A body of this client's own, standing on its floor 0.9 m below its origin (each ankle 0.08 above it):
 --   AL1 the feet stay put while the head sways within `step_distance`, and the hips follow it
 --   AL2 the head carried past it steps one foot, then the other, each within `step_time`, to under the hips
@@ -45,6 +49,9 @@ local LEFT = { x = 0.35, y = 0.35, z = 0.2 }
 local RIGHT = { x = -0.3, y = 0.6, z = 0.25 }
 
 local AHEAD_LOOK = Quat.from_rotation_y(math.pi)
+-- AS10's game asks for the right hand here, held as for a handshake
+local GAME = { x = -0.25, y = 0.25, z = 0.2 }
+local SHAKE = Quat.from_rotation_x(-math.pi / 2)
 local function pose(left_conf)
     return {
         h = { p = { x = 0, y = 0.7, z = 0.03 }, r = AHEAD_LOOK },
@@ -59,7 +66,7 @@ end
 
 local function model(style)
     return {
-        model = "modules/vr/avatar/tests/fixtures/humanoid_" .. style,
+        model = "modules/avatar/tests/fixtures/humanoid_" .. style,
         scene = ".gltf#Scene0",
         clips = { idle = ".gltf#Animation0" },
     }
@@ -81,6 +88,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         commands:spawn({
             ["zz/body"] = { name = style },
             ["vr/avatar"] = {},
+            avatar = {},
             ["vr/avatar/pose"] = first,
             animation = model(style),
             ["core/net/owner"] = other,
@@ -92,7 +100,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         -- the same model untracked, unturned and still: its bones stay at rest
         commands:spawn({
             ["zz/rest"] = { name = style },
-            animation = { model = "modules/vr/avatar/tests/fixtures/humanoid_" .. style, scene = ".gltf#Scene0", clips = {} },
+            animation = { model = "modules/avatar/tests/fixtures/humanoid_" .. style, scene = ".gltf#Scene0", clips = {} },
             ["core/net/sync"] = false,
             Transform = { translation = { x = 3 * k, y = 0, z = 20 } },
         })
@@ -100,6 +108,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
     commands:spawn({
         ["zz/body"] = { name = "legs" },
         ["vr/avatar"] = {},
+        avatar = {},
         ["vr/avatar/pose/live"] = pose(2),
         animation = model("mixamo"),
         ["core/net/owner"] = world_net,
@@ -109,9 +118,10 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
     commands:spawn({
         ["zz/body"] = { name = "crouch" },
         ["vr/avatar"] = {},
+        avatar = {},
         ["vr/avatar/pose/live"] = pose(2),
         animation = {
-            model = "modules/vr/avatar/tests/fixtures/humanoid_mixamo",
+            model = "modules/avatar/tests/fixtures/humanoid_mixamo",
             scene = ".gltf#Scene0",
             clips = { idle = ".gltf#Animation0", crouch = ".gltf#Animation0" },
         },
@@ -122,24 +132,36 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
     commands:spawn({
         ["zz/body"] = { name = "mine" },
         ["vr/avatar"] = {},
+        avatar = {},
         ["vr/avatar/pose/live"] = pose(2),
         animation = model("ue"),
         ["core/net/owner"] = world_net,
         ["core/net/sync"] = false,
         Transform = { translation = { x = -3, y = 0, z = 0 } },
     })
+    commands:spawn({
+        ["zz/body"] = { name = "game" },
+        ["vr/avatar"] = {},
+        avatar = {},
+        ["avatar/hands"] = { game = { priority = 0, right = { p = GAME, r = SHAKE } } },
+        ["vr/avatar/pose/live"] = pose(2),
+        animation = model("mixamo"),
+        ["core/net/owner"] = world_net,
+        ["core/net/sync"] = false,
+        Transform = { translation = { x = -16, y = 0, z = 0 } },
+    })
 end)
 
--- A body's rig handle for `role`: its link to the bone (`vr/avatar/rig/bone`).
+-- A body's rig handle for `role`: its link to the bone (`avatar/rig/bone`).
 local function link_of(world, body, role)
-    for _, h in ipairs(world:query({ iter_many = body:get("vr/avatar/rig/bones") or {}, with = { "vr/avatar/rig/bone" } })) do
-        if h:get("vr/avatar/rig/bone").role == role then return h:get("vr/avatar/rig/bone") end
+    for _, h in ipairs(world:query({ iter_many = body:get("avatar/rig/bones") or {}, with = { "avatar/rig/bone" } })) do
+        if h:get("avatar/rig/bone").role == role then return h:get("avatar/rig/bone") end
     end
 end
 
 local function bodies(world)
     local out = {}
-    for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "vr/avatar", "vr/avatar/rig", "vr/avatar/rig/bones", "vr/avatar/solver", "vr/avatar/legs/feet", "vr/avatar/pose", "vr/avatar/fingers", "Transform", "Children",
+    for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "vr/avatar", "avatar", "avatar/solver", "avatar/rig", "avatar/rig/bones", "vr/avatar/solver", "vr/avatar/legs/feet", "vr/avatar/pose", "avatar/fingers", "avatar/hands", "Transform", "Children",
         "animation/action", "animation/playing" } })) do
         out[e:get("zz/body").name] = e
     end
@@ -170,12 +192,12 @@ end
 
 local function with_detail(commands, body, detail)
     local avatar = {}
-    for k, v in pairs(body:get("vr/avatar")) do avatar[k] = v end
+    for k, v in pairs(body:get("avatar")) do avatar[k] = v end
     avatar.detail = { body = detail.body }
     local fingers = {}
-    for k, v in pairs(body:get("vr/avatar/fingers")) do fingers[k] = v end
+    for k, v in pairs(body:get("avatar/fingers")) do fingers[k] = v end
     fingers.within = detail.fingers
-    commands:entity(body:id()):insert({ ["vr/avatar"] = avatar, ["vr/avatar/fingers"] = fingers })
+    commands:entity(body:id()):insert({ avatar = avatar, ["avatar/fingers"] = fingers })
 end
 
 local function in_world(body, p)
@@ -191,8 +213,8 @@ local function after(seconds) return function() return t - mark > seconds end en
 local head_before
 step(function(world)
     local b = bodies(world)
-    for _, name in ipairs({ "mixamo", "ue", "mine", "legs", "crouch" }) do
-        local rig = b[name] and b[name]:get("vr/avatar/rig")
+    for _, name in ipairs({ "mixamo", "ue", "mine", "legs", "crouch", "game" }) do
+        local rig = b[name] and b[name]:get("avatar/rig")
         if not (rig and rig.ready) then return false end
     end
     return true
@@ -208,6 +230,17 @@ step(after(1), function(world, commands)
             left and right and Vec3.distance(left.translation, want_l) < 0.02 and Vec3.distance(right.translation, want_r) < 0.02,
             "left " .. v3(left and left.translation) .. " want " .. v3(want_l) .. ", right " .. v3(right and right.translation) .. " want " .. v3(want_r))
     end
+    local entry = (b.mine:get("avatar/hands") or {})["vr/avatar"]
+    suite.assert_test("AS9_the_headset_asks_avatar_for_the_hands",
+        entry ~= nil and entry.priority == 10 and entry.left ~= nil and entry.right ~= nil
+            and Vec3.distance(entry.left.p, LEFT) < 1e-4 and Vec3.distance(entry.right.p, RIGHT) < 1e-4
+            and entry.right.curl[2] == 1,
+        entry and string.format("priority %s", tostring(entry.priority)) or "no entry")
+    local held = bone(world, b.game, RIGHT_HAND)
+    suite.assert_test("AS10_a_game_s_priority_0_request_never_moves_a_tracked_hand",
+        Vec3.distance(held.translation, in_world(b.game, RIGHT)) < 0.02,
+        "right " .. v3(held.translation) .. " want " .. v3(in_world(b.game, RIGHT)))
+    commands:entity(b.game:id()):remove("vr/avatar")
     for _, name in ipairs({ "mixamo", "ue" }) do
         local rest = world:query({ with = { "zz/rest" } })
         for _, c in ipairs(rest) do
@@ -269,6 +302,13 @@ step(after(1), function(world)
         Vec3.distance(left.translation, in_world(b.mixamo, LEFT)) > 0.1
             and Vec3.distance(right.translation, in_world(b.mixamo, RIGHT)) < 0.02,
         "left " .. v3(left.translation) .. " from " .. v3(in_world(b.mixamo, LEFT)))
+    local game_left, game_right = bone(world, b.game, LEFT_HAND), bone(world, b.game, RIGHT_HAND)
+    local entries = b.game:get("avatar/hands") or {}
+    suite.assert_test("AS11_leaving_vr_hands_the_right_hand_to_the_game_s_request",
+        entries["vr/avatar"] == nil and Vec3.distance(game_right.translation, in_world(b.game, GAME)) < 0.02
+            and Vec3.distance(game_left.translation, in_world(b.game, LEFT)) > 0.1,
+        "right " .. v3(game_right.translation) .. " want " .. v3(in_world(b.game, GAME))
+            .. ", left " .. v3(game_left.translation) .. " from " .. v3(in_world(b.game, LEFT)))
 end)
 -- The right hand ahead of the chest, below the shoulder, held as for a handshake (the controller's
 -- fingers ahead, its +X, the back of a right hand, to the body's right), so the elbow bends; the elbow's pole is kept from following the wrist's roll, so rolling the
@@ -306,9 +346,9 @@ step(function() return true end, function(world, commands)
     local b = bodies(world)
     for _, style in ipairs({ "mixamo", "ue" }) do
         local avatar = {}
-        for k, v in pairs(b[style]:get("vr/avatar")) do avatar[k] = v end
+        for k, v in pairs(b[style]:get("avatar")) do avatar[k] = v end
         avatar.elbow = { out = avatar.elbow.out, back = avatar.elbow.back, down = avatar.elbow.down, roll = 0, stabilize = avatar.elbow.stabilize }
-        commands:entity(b[style]:id()):insert({ ["vr/avatar"] = avatar, ["core/net/sync/vr/avatar/pose"] = reaching(0) })
+        commands:entity(b[style]:id()):insert({ avatar = avatar, ["core/net/sync/vr/avatar/pose"] = reaching(0) })
     end
 end)
 step(after(1.5), function(world, commands)
@@ -542,7 +582,7 @@ step(after(0.5), function(world)
 end)
 -- the head where the hips would hang at `share` of their standing height (1 m above the floor)
 local function hips_at(world, share)
-    return standing(0, FLOOR + share + bodies(world).crouch:get("vr/avatar/rig").measure.spine_len, 0)
+    return standing(0, FLOOR + share + bodies(world).crouch:get("avatar/rig").measure.spine_len, 0)
 end
 local function playing_of(body)
     local a, p = body:get("animation/action"), body:get("animation/playing")

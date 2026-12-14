@@ -28,7 +28,7 @@ local function players(world, client_id)
     local out = {}
     for _, p in ipairs(world:query({
         with = { "player", "core/net/owner" },
-        optional = { "abilities/fireball", "abilities/grenade", "Transform", "camera/third_person", "movement", "animation", "core/net/sync/Transform", "RigidBody3d" },
+        optional = { "abilities/fireball", "abilities/grenade", "Transform", "camera/third_person", "movement", "animation", "core/net/sync/Transform", "RigidBody3d", "avatar", "avatar/rig", "vr/avatar" },
     })) do
         local c = connection(world, client_id)
         if c ~= nil and p:get("core/net/owner") == c:id() then
@@ -88,6 +88,9 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
             not p:has("core/player/attest") and p:has("camera/third_person") and p:has("movement") and p:has("animation") and p:has("abilities/fireball")
                 and p:has("abilities/grenade")
                 and p:get("player").user_id == "" and p:get("player").smoothing == 15, "")
+        -- a desktop player: the posable body, with no rig until a hand is asked for, and nothing VR
+        suite.assert_test("S5_every_player_carries_avatar_and_no_rig_nor_vr_avatar",
+            p:has("avatar") and not p:has("avatar/rig") and not p:has("vr/avatar"), "")
         -- a changed connection (the net server patches them) must not spawn a second player
         connection(world, 7):patch({ ["core/net/connection"] = { ping = 1 } })
         connection(world, 9):patch({ ["core/net/connection"] = { observer = false } })
@@ -137,14 +140,14 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         step("removed")
 
     elseif phase == "removed" and clock > 0.3 then
-        local eight = world:query({ with = { "core/net/owner" }, optional = { "camera/third_person", "movement", "animation", "abilities/fireball", "abilities/grenade" } })
+        local eight = world:query({ with = { "core/net/owner" }, optional = { "camera/third_person", "movement", "animation", "abilities/fireball", "abilities/grenade", "avatar" } })
         local gone = true
         for _, e in ipairs(eight) do
             local c = connection(world, 8)
             if c ~= nil and e:get("core/net/owner") == c:id() then
                 gone = not e:has("camera/third_person") and not e:has("movement")
                     and not e:has("animation")
-                    and not e:has("abilities/fireball") and not e:has("abilities/grenade")
+                    and not e:has("abilities/fireball") and not e:has("abilities/grenade") and not e:has("avatar")
             end
         end
         suite.assert_test("S13_removing_player_takes_off_camera_movement_and_abilities", gone, "")

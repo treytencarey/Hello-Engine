@@ -1,14 +1,14 @@
 -- --host
--- `vr/avatar/fingers` on the Mixamo test model, one camera at 1.6 m looking along -Z, read from the
+-- `avatar/fingers` on the Mixamo test model, closed by `avatar/hands` requests, one camera at 1.6 m looking along -Z, read from the
 -- bones' own rotations against the rig handles' rest.
 --
---   FG1 this client's own body curls each finger by its curl: each segment turned about its axis by
---       its angle times the curl, from its rest; the other hand's, at curl 0, stay at rest
+--   FG1 this client's own body curls each finger by its request's curl: each segment turned about its
+--       axis by its angle times the curl, from its rest; the other hand's, at curl 0, stay at rest
 --   FG2 another player's body within `within` of the camera is curled
 --   FG3 another player's body beyond it keeps the clip's fingers
---   FG4 a hand whose controller is lost keeps the clip's fingers
---   FG5 curl angles a game set on the body before tracking are kept and used
---   FG6 `vr/avatar` taken off takes `vr/avatar/fingers` with it
+--   FG4 a hand no request closes keeps the clip's fingers
+--   FG5 curl angles a game set on the body before its first request are kept and used
+--   FG6 `avatar` taken off takes `avatar/fingers` with it
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -17,8 +17,7 @@ local Quat = require("bevy::math::Quat")
 
 local suite = helpers.create_suite("AvatarFingersSuite")
 
-local IDENTITY = { x = 0, y = 0, z = 0, w = 1 }
-local MODEL = { model = "modules/vr/avatar/tests/fixtures/humanoid_mixamo", scene = ".gltf#Scene0", clips = {} }
+local MODEL = { model = "modules/avatar/tests/fixtures/humanoid_mixamo", scene = ".gltf#Scene0", clips = {} }
 local CURLS = { 0.5, 1, 0.5, 0.25, 0.75 }
 local DEFAULT = { thumb = { math.rad(35), math.rad(45), math.rad(45) }, index = { math.rad(80), math.rad(90), math.rad(70) },
     middle = { math.rad(80), math.rad(90), math.rad(70) }, ring = { math.rad(80), math.rad(90), math.rad(70) },
@@ -26,16 +25,11 @@ local DEFAULT = { thumb = { math.rad(35), math.rad(45), math.rad(45) }, index = 
 local OWN = { thumb = { 0.3 }, index = { 0.6 }, middle = { 0.6 }, ring = { 0.6 }, pinky = { 0.6 } }
 local ORDER = { thumb = 1, index = 2, middle = 3, ring = 4, pinky = 5 }
 
-local function tracked(right)
-    return {
-        h = { p = { x = 0, y = 0.7, z = 0.03 }, r = IDENTITY },
-        cl = { p = { x = 0.35, y = 0.35, z = 0.2 }, r = IDENTITY },
-        cr = { p = { x = -0.3, y = 0.6, z = 0.25 }, r = IDENTITY },
-        by = 0,
-        fl = { 0, 0, 0, 0, 0 },
-        fr = CURLS,
-        conf = { h = 2, l = 2, r = right },
-    }
+local ZERO = { 0, 0, 0, 0, 0 }
+
+-- the right hand closed by `CURLS` unless `right` is 0, the left open
+local function asked(right)
+    return { zz = { left = { curl = ZERO }, right = right ~= 0 and { curl = CURLS } or nil } }
 end
 
 app:add_systems(Startup, { World, Commands }, function(world, commands)
@@ -56,20 +50,20 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
     }) do
         local bundle = {
             ["zz/body"] = { name = b.name },
-            ["vr/avatar"] = { hide_head = false },
-            ["vr/avatar/pose"] = tracked(b.right or 2),
+            avatar = {},
+            ["avatar/hands"] = asked(b.right or 2),
             ["core/net/owner"] = b.owner,
             ["core/net/sync"] = false,
             animation = MODEL,
             Transform = { translation = { x = b.x, y = 0.9, z = b.z } },
         }
-        if b.fingers then bundle["vr/avatar/fingers"] = b.fingers end
+        if b.fingers then bundle["avatar/fingers"] = b.fingers end
         commands:spawn(bundle)
     end
 end)
 
 local function body(world, name)
-    for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "vr/avatar/rig", "vr/avatar/rig/bones", "vr/avatar/fingers" } })) do
+    for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "avatar/rig", "avatar/rig/bones", "avatar/fingers" } })) do
         if e:get("zz/body").name == name then return e end
     end
 end
@@ -79,8 +73,8 @@ end
 local function off(world, name, side, curls, angles)
     local e = body(world, name)
     local worst, count = 0, 0
-    for _, h in ipairs(world:query({ iter_many = e:get("vr/avatar/rig/bones"), with = { "vr/avatar/rig/bone", "vr/avatar/rig/finger" } })) do
-        local link, part = h:get("vr/avatar/rig/bone"), h:get("vr/avatar/rig/finger")
+    for _, h in ipairs(world:query({ iter_many = e:get("avatar/rig/bones"), with = { "avatar/rig/bone", "avatar/rig/finger" } })) do
+        local link, part = h:get("avatar/rig/bone"), h:get("avatar/rig/finger")
         if part.side == side then
             local each = angles[part.finger]
             local angle = each[math.min(part.segment, #each)] * curls[ORDER[part.finger]]
@@ -93,7 +87,6 @@ local function off(world, name, side, curls, angles)
     return worst, count
 end
 
-local ZERO = { 0, 0, 0, 0, 0 }
 local steps, at, t, mark = {}, 1, 0, 0
 local function step(ready, act) steps[#steps + 1] = { ready = ready, act = act } end
 local function after(seconds) return function() return t - mark > seconds end end
@@ -101,11 +94,11 @@ local function after(seconds) return function() return t - mark > seconds end en
 step(function(world)
     for _, name in ipairs({ "me", "near", "far", "lost", "own_angles" }) do
         local e = body(world, name)
-        if not (e and e:get("vr/avatar/rig") and e:get("vr/avatar/rig").ready and e:get("vr/avatar/rig/bones")) then return false end
+        if not (e and e:get("avatar/rig") and e:get("avatar/rig").ready and e:get("avatar/rig/bones")) then return false end
     end
     return true
 end, function() end)
--- the arms fade in over a quarter second
+-- the fingers fade in over a quarter second
 step(after(1), function(world, commands)
     local right, n = off(world, "me", "right", CURLS, DEFAULT)
     local left = off(world, "me", "left", ZERO, DEFAULT)
@@ -119,14 +112,14 @@ step(after(1), function(world, commands)
     local lost = off(world, "lost", "right", ZERO, DEFAULT)
     suite.assert_test("FG4_a_lost_hand_keeps_the_clip_s_fingers", lost < 0.01, string.format("%.4f from rest", lost))
     local own = off(world, "own_angles", "right", CURLS, OWN)
-    local kept = body(world, "own_angles"):get("vr/avatar/fingers").curl_angles.index[1]
+    local kept = body(world, "own_angles"):get("avatar/fingers").curl_angles.index[1]
     suite.assert_test("FG5_a_game_s_curl_angles_are_kept_and_used", own < 0.01 and math.abs(kept - 0.6) < 1e-6,
         string.format("%.4f off, index %.3f", own, kept))
-    commands:entity(body(world, "me"):id()):remove("vr/avatar")
+    commands:entity(body(world, "me"):id()):remove("avatar")
 end)
 step(after(0.5), function(world)
     local me = body(world, "me")
-    suite.assert_test("FG6_vr_avatar_taken_off_takes_the_fingers", not me:has("vr/avatar/fingers"), "")
+    suite.assert_test("FG6_avatar_taken_off_takes_the_fingers", not me:has("avatar/fingers"), "")
 end)
 
 local done = false

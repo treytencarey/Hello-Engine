@@ -1,5 +1,5 @@
 -- A part's bones for one frame of the solve, and the turns the parts share. Functions on plain
--- values, for `vr/avatar`'s part mods.
+-- values, for `avatar`'s and `vr/avatar`'s part mods.
 --
 -- The parts run between the clip's sampling and Bevy's propagation, so a bone's `GlobalTransform` is
 -- last frame's. `TransformHelper` composes a world from the local transforms with an earlier

@@ -1,7 +1,7 @@
 -- The avatar's solve drawn with Bevy's gizmos, on this client only: each posed bone as a line from
 -- the bone above it, the pose's head and hand targets as spheres turned as they are, and each
--- elbow's pole (`vr/avatar/arms/poles`) as a sphere with a line from its upper arm. Drawn each frame
--- from the body's rig handles (`vr/avatar/rig`), not spawned, so there is nothing to clean up.
+-- elbow's pole (`avatar/arms/poles`) as a sphere with a line from its upper arm. Drawn each frame
+-- from the body's rig handles (`avatar/rig`), not spawned, so there is nothing to clean up.
 --
 -- vr/avatar/debug = {
 --     skeleton, targets, poles = <each part drawn unless false>,
@@ -25,10 +25,10 @@ local POLE = color(1, 0.25, 0.85)
 local IDENTITY = { x = 0, y = 0, z = 0, w = 1 }
 
 local function draw(gizmos, body, debug, handles, bones)
-    local list = handles:iter_many(body:get("vr/avatar/rig/bones"))
+    local list = handles:iter_many(body:get("avatar/rig/bones"))
     local links = {}
     for i, h in ipairs(list) do
-        links[i] = h:get("vr/avatar/rig/bone")
+        links[i] = h:get("avatar/rig/bone")
     end
     local ids = {}
     for i, link in ipairs(links) do
@@ -52,7 +52,7 @@ local function draw(gizmos, body, debug, handles, bones)
                 if up ~= nil and rows[j]:id() == up then
                     if links[j].role ~= "Top" then
                         gizmos:line(rows[j].GlobalTransform:translation(), row.GlobalTransform:translation(),
-                            list[i]:has("vr/avatar/rig/finger") and FINGER or BONE)
+                            list[i]:has("avatar/rig/finger") and FINGER or BONE)
                     end
                     break
                 end
@@ -70,7 +70,7 @@ local function draw(gizmos, body, debug, handles, bones)
             }, 0.03, TARGET)
         end
     end
-    local poles = body:get("vr/avatar/arms/poles")
+    local poles = body:get("avatar/arms/poles")
     if debug.poles ~= false and poles then
         for _, side in ipairs({ "Left", "Right" }) do
             local pole = poles[side == "Left" and "left" or "right"]
@@ -91,10 +91,10 @@ app:add_systems(PostUpdate, {
     Gizmos,
     Query[{ with = { "vr/avatar/debug" } }],
     Query[{
-        with = { "vr/avatar", "vr/avatar/rig/bones", "Transform" },
-        optional = { "vr/avatar/pose", "vr/avatar/pose/live", "vr/avatar/arms/poles" },
+        with = { "vr/avatar", "avatar/rig/bones", "Transform" },
+        optional = { "vr/avatar/pose", "vr/avatar/pose/live", "avatar/arms/poles" },
     }],
-    Query[{ with = { "vr/avatar/rig/bone" }, optional = { "vr/avatar/rig/finger" } }],
+    Query[{ with = { "avatar/rig/bone" }, optional = { "avatar/rig/finger" } }],
     Query[{ with = { "GlobalTransform" }, optional = { "ChildOf" } }],
 }, function(gizmos, carriers, bodies, handles, bones)
     for _, carrier in ipairs(carriers:iter()) do

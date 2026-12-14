@@ -1,4 +1,4 @@
--- Two-bone IK, for an arm or a leg: functions on plain values, for `vr/avatar`'s part mods.
+-- Two-bone IK, for an arm or a leg: functions on plain values, for `avatar`'s and `vr/avatar`'s part mods.
 --
 -- A two-link chain has a closed form: one acos, no iteration, the same answer for the same input,
 -- so an elbow never shivers while the hand is still. The triangle leaves the elbow free to turn

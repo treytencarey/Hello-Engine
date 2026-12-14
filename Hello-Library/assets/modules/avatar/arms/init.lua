@@ -1,34 +1,36 @@
--- The arms of a tracked body: each hand at its controller by two-bone IK from the shoulder, the
--- clavicle leaning toward a hand out of reach, the elbow toward a pole from the head and controller
--- alone, and the hand's roll shared along the forearm. Reads its bones through the body's rig handles
--- (`vr/avatar/rig`). Client only, never synced: `vr/avatar` adds it with the rig and takes it off
--- with itself. The elbow's tuning is `vr/avatar.elbow`, which crosses from the server.
+-- The arms of a posable body: each hand at the place its winning request asks (`avatar/solver`'s
+-- `left.place`, `right.place`) by two-bone IK from the shoulder, the clavicle leaning toward a hand
+-- out of reach, the elbow toward the request's `elbow` direction or else a pole from the shoulder and
+-- the hand alone, and the hand's roll shared along the forearm. Reads its bones through the body's
+-- rig handles (`avatar/rig`). Client only, never synced: `avatar` adds it with the rig and takes it
+-- off with itself. The elbow's tuning is `avatar.elbow` and `max_stretch`, which cross from the
+-- server.
 --
--- vr/avatar/arms = {
+-- avatar/arms = {
 --     shoulder_max = <radians a clavicle may lean toward a hand out of reach>,
 --     twist_share = <how much of the hand's roll about the forearm the forearm takes on a rig with no
 --         twist bones there; the wrist takes the rest. Either joint taking all of it wrings the skin
 --         like a sweet wrapper. A rig's own twist bones take it by where they sit instead>,
---     grip_axes = { finger, palm } = <a controller's grip pose, in its own space: where the fingers
---         point, and the right palm's outward normal. The bone's side of each comes from the rig,
---         and already flips between hands, so the left uses the same axes>,
+--     grip_axes = { finger, palm } = <a grip pose (a request's `r`, a controller's), in its own space:
+--         where the fingers point, and the right palm's outward normal. The bone's side of each comes
+--         from the rig, and already flips between hands, so the left uses the same axes>,
 -- }
 --
--- vr/avatar/arms/poles = {
+-- avatar/arms/poles = {
 --     left, right = <last frame's elbow poles, in the world>,
 --     revision = <the rig these were kept for>,
 -- }: this mod's own
 
 local AnimationSystems = require("bevy::app::AnimationSystems")
-local Ik = require("modules/vr/avatar/shared/ik.lua")
+local Ik = require("modules/avatar/shared/ik.lua")
 local Quat = require("bevy::math::Quat")
-local Skeleton = require("modules/vr/avatar/shared/skeleton.lua")
+local Skeleton = require("modules/avatar/shared/skeleton.lua")
 local Time = require("bevy::time::Time")
 local TransformHelper = require("bevy::transform::helper::TransformHelper")
 local TransformSystems = require("bevy::transform::TransformSystems")
 local Vec3 = require("bevy::math::Vec3")
 
---- Where the elbow wants to be, from the head and controllers alone: down and out from the torso,
+--- Where the elbow wants to be, from the shoulder and the hand alone: down and out from the torso,
 --- swinging out as the hand rises (or the forearm passes through the head), and turning with the
 --- wrist: palm up tucks it in, palm down lifts it out. `body` is `{ right, forward, up }`.
 local function pole_of(shoulder, hand, hand_rot, body, side, cfg)
@@ -71,7 +73,11 @@ local function arm(s, at, ctx, target, side, weight, poles)
 
     local uw = Skeleton.world(s, upper)
     local shoulder = uw.translation
-    local pole = pole_of(shoulder, target.p, target.r, ctx.frame, side, avatar.elbow)
+    -- a request's elbow direction stands in for the computed pole: the triangle takes only its side
+    -- of the shoulder-to-hand line
+    local pole = target.elbow
+        and Vec3.add(shoulder, Quat.mul_vec3(ctx.root.rotation, Vec3.normalize_or(target.elbow, { x = 0, y = -1, z = 0 })))
+        or pole_of(shoulder, target.p, target.r, Skeleton.facing(ctx.root, target.by), side, avatar.elbow)
     -- the hint is smoothed, not the elbow, so the arm never lags the hand
     if poles[side] then
         pole = Vec3.lerp(poles[side], pole, math.min(1, avatar.elbow.stabilize * ctx.dt))
@@ -126,17 +132,17 @@ local function arm(s, at, ctx, target, side, weight, poles)
     Skeleton.set_world_rot(s, hand, Quat.slerp(hw.rotation, solved, weight))
 end
 
--- Motion, so it polls: the clip rewrites every bone each frame. After the spine, which the shoulders
--- hang from, before propagation.
+-- Motion, so it polls: the clip rewrites every bone each frame. After the torso (`avatar/torso`), which
+-- the shoulders hang from, before propagation.
 app:add_systems(PostUpdate, {
     Res[Time],
     Query[{
-        with = { "vr/avatar/arms", "vr/avatar", "vr/avatar/rig", "vr/avatar/rig/bones", "vr/avatar/solver", "Transform" },
-        without = { "vr/avatar/rig/settle" },
-        optional = { "vr/avatar/pose", "vr/avatar/pose/live", Mut["vr/avatar/arms/poles"] },
+        with = { "avatar/arms", "avatar", "avatar/rig", "avatar/rig/bones", "avatar/solver", "Transform" },
+        without = { "avatar/rig/settle" },
+        optional = { Mut["avatar/arms/poles"] },
     }],
-    Query[{ with = { "vr/avatar/rig/bone", "vr/avatar/rig/arm" } }],
-    Query[{ with = { Mut["Transform"] }, optional = { "ChildOf" }, without = { "vr/avatar", "animation/model" } }],
+    Query[{ with = { "avatar/rig/bone", "avatar/rig/arm" } }],
+    Query[{ with = { Mut["Transform"] }, optional = { "ChildOf" }, without = { "avatar", "animation/model" } }],
     TransformHelper,
     Commands,
 }, function(time, bodies, handles, nodes, helper, commands)
@@ -145,16 +151,15 @@ app:add_systems(PostUpdate, {
         return Skeleton.global(helper:compute_global_transform(entity)[1])
     end
     for _, body in ipairs(bodies:iter_mut()) do
-        local memo = body:get("vr/avatar/solver")
-        local pose = body:get("vr/avatar/pose/live") or body:get("vr/avatar/pose")
-        if not memo.posed or pose == nil or pose.cl == nil or (memo.w_arm_l <= 0.001 and memo.w_arm_r <= 0.001) then
+        local memo = body:get("avatar/solver")
+        if not memo.posed or ((memo.w_hand_l or 0) <= 0.001 and (memo.w_hand_r or 0) <= 0.001) then
             goto next_body
         end
         do
-            local list = handles:iter_many(body:get("vr/avatar/rig/bones"))
+            local list = handles:iter_many(body:get("avatar/rig/bones"))
             local ids, links, at = {}, {}, {}
             for i, h in ipairs(list) do
-                links[i] = h:get("vr/avatar/rig/bone")
+                links[i] = h:get("avatar/rig/bone")
                 ids[i], at[links[i].role] = links[i].entity, i
             end
             local rows = nodes:iter_many_mut(ids)
@@ -163,7 +168,7 @@ app:add_systems(PostUpdate, {
             end
             local bones = {}
             for i, row in ipairs(rows) do
-                local t, part = row:get("Transform"), list[i]:get("vr/avatar/rig/arm")
+                local t, part = row:get("Transform"), list[i]:get("avatar/rig/arm")
                 bones[i] = {
                     entity = row:id(),
                     parent = row:get("ChildOf"),
@@ -179,42 +184,52 @@ app:add_systems(PostUpdate, {
                 }
             end
             local s = Skeleton.new(bones, start)
-            local rig = body:get("vr/avatar/rig")
-            local was = body:get("vr/avatar/arms/poles")
+            local rig = body:get("avatar/rig")
+            local was = body:get("avatar/arms/poles")
             local poles = { revision = rig.revision }
             if was and was.revision == rig.revision then
                 poles.left, poles.right = was.left, was.right
             end
             local root = body:get("Transform")
             local ctx = {
-                tune = body:get("vr/avatar/arms"),
-                avatar = body:get("vr/avatar"),
+                tune = body:get("avatar/arms"),
+                avatar = body:get("avatar"),
                 size = memo.size,
-                frame = Skeleton.facing(root, pose.by),
+                root = root,
                 dt = dt,
             }
-            arm(s, at, ctx, Skeleton.placed(root, pose.cl), "left", memo.w_arm_l, poles)
-            arm(s, at, ctx, Skeleton.placed(root, pose.cr), "right", memo.w_arm_r, poles)
+            for _, side in ipairs({ "left", "right" }) do
+                local place = memo[side] and memo[side].place
+                local weight = memo[side == "left" and "w_hand_l" or "w_hand_r"] or 0
+                if place then
+                    -- the request's place in the world, its elbow direction kept in the body's space;
+                    -- the pole's frame is the request's yaw, or the way the model faces
+                    local target = Skeleton.placed(root, place)
+                    target.elbow = place.elbow
+                    target.by = place.by or rig.measure.look_yaw or 0
+                    arm(s, at, ctx, target, side, weight, poles)
+                end
+            end
             for i in pairs(s.changed) do
                 local own = bones[i].own
                 local t = rows[i]:get_mut("Transform")
                 t.translation, t.rotation, t.scale = own.translation, own.rotation, own.scale
             end
             if was then
-                local w = body:get_mut("vr/avatar/arms/poles")
+                local w = body:get_mut("avatar/arms/poles")
                 w.left, w.right, w.revision = poles.left, poles.right, poles.revision
             else
-                commands:entity(body:id()):insert({ ["vr/avatar/arms/poles"] = poles })
+                commands:entity(body:id()):insert({ ["avatar/arms/poles"] = poles })
             end
         end
         ::next_body::
     end
-end):in_set("vr/avatar/arms"):after("vr/avatar/spine"):after(AnimationSystems)
+end):in_set("avatar/arms"):after("avatar/solve"):after("avatar/torso"):after(AnimationSystems)
     :before(TransformSystems.Propagate)
 
 return {
     defaults = {
-        ["vr/avatar/arms"] = {
+        ["avatar/arms"] = {
             shoulder_max = math.rad(35),
             twist_share = 0.5,
             grip_axes = {

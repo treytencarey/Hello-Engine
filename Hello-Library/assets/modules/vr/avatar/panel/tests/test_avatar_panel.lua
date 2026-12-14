@@ -37,7 +37,7 @@ local function tracked()
         conf = { h = 2, l = 2, r = 1 },
     }
 end
-local MODEL = { model = "modules/vr/avatar/tests/fixtures/humanoid_mixamo", scene = ".gltf#Scene0", clips = {} }
+local MODEL = { model = "modules/avatar/tests/fixtures/humanoid_mixamo", scene = ".gltf#Scene0", clips = {} }
 
 local camera, other
 app:add_systems(Startup, { World, Commands }, function(world, commands)
@@ -58,6 +58,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         ["input/mode"] = { mode = "input/game" },
         sidebar = {},
         ["vr/avatar"] = {},
+        avatar = {},
         ["vr/avatar/pose"] = tracked(),
         ["vr/avatar/panel"] = {},
         -- "body", as there is no headset pose to start the rig from
@@ -70,13 +71,14 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         ["core/net/owner"] = other,
         ["core/net/sync"] = false,
         ["vr/avatar"] = {},
+        avatar = {},
         Transform = { translation = { x = 3, y = 0, z = 0 } },
     })
 end)
 
 local function bodies(world)
     local out = {}
-    for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "vr/avatar/debug", "vr/avatar/panel/state", "vr/avatar/panel", "vr/avatar/rig", "vr/avatar/calibration", "camera/vr/lift", "VmXrRig" } })) do
+    for _, e in ipairs(world:query({ with = { "zz/body" }, optional = { "vr/avatar/debug", "vr/avatar/panel/state", "vr/avatar/panel", "avatar/rig", "vr/avatar/calibration", "camera/vr/lift", "VmXrRig" } })) do
         out[e:get("zz/body").name] = e
     end
     return out
@@ -183,7 +185,7 @@ step(function(world) return bodies(world).me:has("vr/avatar/calibration") end, f
 step(after(0.6), function(world, commands)
     local me = bodies(world).me
     local c = me:get("vr/avatar/calibration")
-    local want = 1.6 / me:get("vr/avatar/rig").measure.eye_height
+    local want = 1.6 / me:get("avatar/rig").measure.eye_height
     local l = lines(world)
     suite.assert_test("PN7_then_calibrates_from_the_head_s_height",
         t - mark > 0 and math.abs(c.height - 1.6) < 0.002 and math.abs(c.scale - want) < 0.002

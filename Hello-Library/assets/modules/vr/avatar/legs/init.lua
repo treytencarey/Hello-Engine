@@ -1,8 +1,8 @@
 -- The legs of a body standing in VR: each foot planted on the body's floor, stepping when the hips
 -- leave it behind, and each leg bent by two-bone IK from the hip the spine put down to its foot.
--- Reads its bones through the body's rig handles (`vr/avatar/rig`). Client only, never synced:
--- `vr/avatar` adds it with the rig and takes it off with itself. The steps' tuning is
--- `vr/avatar.legs`, which crosses from the server.
+-- Reads its bones through the body's rig handles (`avatar/rig`), its size and floor from `avatar/solver`.
+-- Client only, never synced: `vr/avatar` adds it with the first tracked pose and takes it off with
+-- itself. The steps' tuning is `vr/avatar.legs`, which crosses from the server.
 --
 -- A headset tracks no feet, so they are kept here, as world points. A planted foot stays put while
 -- the hips sway over it, and steps, one foot at a time, when the head has carried the hips away from
@@ -30,9 +30,9 @@
 -- }: written each frame before `vr/avatar/spine`, which keeps the hips within it
 
 local AnimationSystems = require("bevy::app::AnimationSystems")
-local Ik = require("modules/vr/avatar/shared/ik.lua")
+local Ik = require("modules/avatar/shared/ik.lua")
 local Quat = require("bevy::math::Quat")
-local Skeleton = require("modules/vr/avatar/shared/skeleton.lua")
+local Skeleton = require("modules/avatar/shared/skeleton.lua")
 local Time = require("bevy::time::Time")
 local TransformHelper = require("bevy::transform::helper::TransformHelper")
 local TransformSystems = require("bevy::transform::TransformSystems")
@@ -56,8 +56,8 @@ end
 local function sides_of(list)
     local by = {}
     for i, h in ipairs(list) do
-        local link = h:get("vr/avatar/rig/bone")
-        by[link.role] = { i = i, link = link, part = h:get("vr/avatar/rig/leg") }
+        local link = h:get("avatar/rig/bone")
+        by[link.role] = { i = i, link = link, part = h:get("avatar/rig/leg") }
     end
     local out = {}
     for _, side in ipairs(SIDES) do
@@ -82,14 +82,16 @@ local function context(body, memo, pose)
         weight = memo.w_head > 0.001 and memo.w_legs or 0,
         want = Skeleton.placed(root, pose.h).p,
         avatar = body:get("vr/avatar"),
+        max_stretch = body:get("avatar").max_stretch,
     }
 end
 
+-- The body's size and floor (`avatar/solver`) with the headset's weights (`vr/avatar/solver`).
 local function posed(body)
-    local memo = body:get("vr/avatar/solver")
+    local shared, memo = body:get("avatar/solver"), body:get("vr/avatar/solver")
     local pose = body:get("vr/avatar/pose/live") or body:get("vr/avatar/pose")
-    if memo.posed and pose ~= nil and pose.h ~= nil then
-        return memo, pose
+    if shared.posed and pose ~= nil and pose.h ~= nil then
+        return { floor = shared.floor, size = shared.size, w_head = memo.w_head or 0, w_legs = memo.w_legs or 0 }, pose
     end
 end
 
@@ -97,12 +99,12 @@ end
 -- how low and how high over the feet they may stand (`vr/avatar/legs/hold`).
 app:add_systems(PostUpdate, {
     Query[{
-        with = { "vr/avatar/legs", "vr/avatar", "vr/avatar/rig", "vr/avatar/rig/bones", "vr/avatar/solver", "Transform" },
-        without = { "vr/avatar/rig/settle" },
+        with = { "vr/avatar/legs", "vr/avatar", "avatar", "avatar/rig", "avatar/rig/bones", "avatar/solver", "vr/avatar/solver", "Transform" },
+        without = { "avatar/rig/settle" },
         optional = { "vr/avatar/pose", "vr/avatar/pose/live", Mut["vr/avatar/legs/feet"], Mut["vr/avatar/legs/hold"] },
     }],
-    Query[{ with = { "vr/avatar/rig/bone", "vr/avatar/rig/leg" } }],
-    Query[{ with = { "vr/avatar/rig/bone", "vr/avatar/rig/spine" } }],
+    Query[{ with = { "avatar/rig/bone", "avatar/rig/leg" } }],
+    Query[{ with = { "avatar/rig/bone", "avatar/rig/spine" } }],
     TransformHelper,
     Commands,
 }, function(bodies, legs, spines, helper, commands)
@@ -112,12 +114,12 @@ app:add_systems(PostUpdate, {
             goto next_body
         end
         do
-            local sides = sides_of(legs:iter_many(body:get("vr/avatar/rig/bones")))
+            local sides = sides_of(legs:iter_many(body:get("avatar/rig/bones")))
             local hips
-            for _, h in ipairs(spines:iter_many(body:get("vr/avatar/rig/bones"))) do
-                local link = h:get("vr/avatar/rig/bone")
+            for _, h in ipairs(spines:iter_many(body:get("avatar/rig/bones"))) do
+                local link = h:get("avatar/rig/bone")
                 if link.role == "Hips" then
-                    hips = { link = link, part = h:get("vr/avatar/rig/spine") }
+                    hips = { link = link, part = h:get("avatar/rig/spine") }
                 end
             end
             if sides == nil or hips == nil then
@@ -125,7 +127,7 @@ app:add_systems(PostUpdate, {
             end
             local ctx = context(body, memo, pose)
             local tune = body:get("vr/avatar/legs")
-            local rig = body:get("vr/avatar/rig")
+            local rig = body:get("avatar/rig")
             local feet = body:get("vr/avatar/legs/feet") and body:get_mut("vr/avatar/legs/feet")
                 or { revision = rig.revision }
             if feet.revision ~= rig.revision then
@@ -196,7 +198,7 @@ local function bend(s, leg, ankle, yaw, out, ctx)
     local ahead = { x = math.sin(yaw), y = 0, z = math.cos(yaw) }
     local pole = Vec3.add(Vec3.lerp(hip, ankle, 0.5), Vec3.add(Vec3.mul(ahead, Vec3.splat(a + b)),
         Vec3.mul(ctx.right, Vec3.splat(out * ctx.avatar.legs.knee_out * ctx.size))))
-    local knee = Ik.elbow(hip, ankle, a, b, pole, ctx.avatar.max_stretch)
+    local knee = Ik.elbow(hip, ankle, a, b, pole, ctx.max_stretch)
     local to_knee = Vec3.normalize(Vec3.sub(knee, hip))
     local thigh = U.bend and Skeleton.aim_with_roll(U, uw.rotation, to_knee, U.bend, Vec3.sub(ankle, knee))
         or Skeleton.aim(U, uw.rotation, to_knee)
@@ -216,12 +218,12 @@ end
 app:add_systems(PostUpdate, {
     Res[Time],
     Query[{
-        with = { "vr/avatar/legs", "vr/avatar", "vr/avatar/rig/bones", "vr/avatar/solver", "Transform",
+        with = { "vr/avatar/legs", "vr/avatar", "avatar", "avatar/rig/bones", "avatar/solver", "vr/avatar/solver", "Transform",
             Mut["vr/avatar/legs/feet"] },
-        without = { "vr/avatar/rig/settle" },
+        without = { "avatar/rig/settle" },
         optional = { "vr/avatar/pose", "vr/avatar/pose/live" },
     }],
-    Query[{ with = { "vr/avatar/rig/bone", "vr/avatar/rig/leg" } }],
+    Query[{ with = { "avatar/rig/bone", "avatar/rig/leg" } }],
     Query[{ with = { Mut["Transform"] }, optional = { "ChildOf" }, without = { "vr/avatar", "animation/model" } }],
     TransformHelper,
 }, function(time, bodies, legs, nodes, helper)
@@ -237,14 +239,14 @@ app:add_systems(PostUpdate, {
             goto next_body
         end
         do
-            local list = legs:iter_many(body:get("vr/avatar/rig/bones"))
+            local list = legs:iter_many(body:get("avatar/rig/bones"))
             local sides = sides_of(list)
             if sides == nil then
                 goto next_body
             end
             local ids, at = {}, {}
             for i, h in ipairs(list) do
-                local link = h:get("vr/avatar/rig/bone")
+                local link = h:get("avatar/rig/bone")
                 ids[i], at[link.role] = link.entity, i
             end
             local rows = nodes:iter_many_mut(ids)
@@ -253,7 +255,7 @@ app:add_systems(PostUpdate, {
             end
             local bones = {}
             for i, row in ipairs(rows) do
-                local t, link, part = row:get("Transform"), list[i]:get("vr/avatar/rig/bone"), list[i]:get("vr/avatar/rig/leg")
+                local t, link, part = row:get("Transform"), list[i]:get("avatar/rig/bone"), list[i]:get("avatar/rig/leg")
                 bones[i] = {
                     entity = row:id(),
                     parent = row:get("ChildOf"),
@@ -285,7 +287,7 @@ app:add_systems(PostUpdate, {
                     local ankle = { x = f.at.x, y = ctx.floor + leg.foot.part.height * ctx.size, z = f.at.z }
                     local due = away > tune.step_distance * ctx.size
                         or math.abs(Skeleton.wrap(ctx.yaw - f.yaw)) > tune.step_angle
-                        or Vec3.distance(Skeleton.world(s, leg.upper.i).translation, ankle) > reach * ctx.avatar.max_stretch
+                        or Vec3.distance(Skeleton.world(s, leg.upper.i).translation, ankle) > reach * ctx.max_stretch
                     if due and away > farthest then
                         best, farthest = side, away
                     end
@@ -331,7 +333,7 @@ app:add_systems(PostUpdate, {
         end
         ::next_body::
     end
-end):in_set("vr/avatar/legs"):after("vr/avatar/spine"):after(AnimationSystems)
+end):in_set("vr/avatar/legs"):after("avatar/torso"):after(AnimationSystems)
     :before(TransformSystems.Propagate)
 
 return {

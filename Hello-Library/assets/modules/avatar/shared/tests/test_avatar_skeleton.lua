@@ -1,4 +1,4 @@
--- `vr/avatar`'s shared skeleton (`shared/skeleton.lua`), on plain values: a part's bones a, b and c,
+-- `avatar`'s shared skeleton (`shared/skeleton.lua`), on plain values: a part's bones a, b and c,
 -- b hanging from a through a node m the part does not pose, c directly under b.
 --
 --   SK1 each bone's world is composed through what lies between it and the bone above it
@@ -8,7 +8,7 @@
 require("modules/core/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
 local Quat = require("bevy::math::Quat")
-local Skeleton = require("modules/vr/avatar/shared/skeleton.lua")
+local Skeleton = require("modules/avatar/shared/skeleton.lua")
 local Vec3 = require("bevy::math::Vec3")
 
 local suite = helpers.create_suite("AvatarSkeletonSuite")

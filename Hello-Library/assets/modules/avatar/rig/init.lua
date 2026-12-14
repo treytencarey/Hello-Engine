@@ -1,22 +1,24 @@
 -- The rig: the humanoid bones of the model `animation` draws under a body, found by name and shape,
--- on this client only. `vr/avatar` adds it once a pose is tracked. Each bone a part poses gets a
+-- on this client only. `avatar` adds it with the first hand request. Each bone a part poses gets a
 -- handle, an entity of this mod's own linked to the bone and to the body, so the parts reach their
 -- bones without walking the model and nothing is added to the model's bones.
 --
--- vr/avatar/rig = {
+-- avatar/rig = {
 --     ready = <found>, error = <why not>, revision = <counts each finding>,
 --     measure = { upper_left, lower_left, upper_right, lower_right, arm_left, arm_right, spine_len,
---         leg_len, eye_height = <the eyes above the model's floor> },
+--         leg_len, eye_height = <the eyes above the model's floor>,
+--         look_yaw = <the yaw, in the model's space, of a frame looking down its -Z the way the model
+--         faces> },
 --     unmapped = { <roles the model has no bone for> },
 -- }
 --
--- vr/avatar/rig/names = {
+-- avatar/rig/names = {
 --     strip_prefixes, side_affixes = { { pat, side } }, anchors = { <role> = { tokens } },
 --     finger_tokens = { <finger> = { ... } }, finger_skip, leaf_markers, twist_markers,
 -- } = <more names a model's bones may have, lowercase, as NAMES below, each list added to the defaults; put on a
 --     body by a game whose model names its bones otherwise, and read only while the rig is looked for>
 --
--- vr/avatar/rig/settle = {
+-- avatar/rig/settle = {
 --     frames_left = <tries left>,
 --     last_count = <the model's descendants last try>,
 --     stable = <tries the count has held>,
@@ -24,21 +26,21 @@
 --
 -- A handle, one for each bone a part poses, spawned in the walk's order (a parent before its children):
 --
--- vr/avatar/rig/bone = { entity = <the model's bone>, role, name, rest, rest_p, dir, len, rest_scale,
+-- avatar/rig/bone = { entity = <the model's bone>, role, name, rest, rest_p, dir, len, rest_scale,
 --     up = <the role of the nearest bone above it with a handle; none on the top> }
--- vr/avatar/rig/handles: on a model's bone, its handles, kept by the engine
--- vr/avatar/rig/of = { entity = <the body> }
--- vr/avatar/rig/bones: on a body, its handles, kept by the engine
+-- avatar/rig/handles: on a model's bone, its handles, kept by the engine
+-- avatar/rig/of = { entity = <the body> }
+-- avatar/rig/bones: on a body, its handles, kept by the engine
 --
 -- and the part that poses it, as plain data:
 --
--- vr/avatar/rig/spine = { front, height, from_look }: Hips, Spine, Chest, UpperChest, Neck, Head
--- vr/avatar/rig/arm = { side, bend, rest_in_upper, rest_in_lower, palm, along }: Shoulder, UpperArm,
+-- avatar/rig/spine = { front, height, from_look }: Hips, Spine, Chest, UpperChest, Neck, Head
+-- avatar/rig/arm = { side, bend, rest_in_upper, rest_in_lower, palm, along }: Shoulder, UpperArm,
 --     LowerArm, Hand (`palm`: its palm's normal in its own space, from its length and its thumb),
 --     and a forearm's twist bones (`<Side>LowerArmTwist<k>`, with `along`)
--- vr/avatar/rig/leg = { side, bend, height, from_hips, rest_in_upper, stance, rest_facing }:
+-- avatar/rig/leg = { side, bend, height, from_hips, rest_in_upper, stance, rest_facing }:
 --     UpperLeg, LowerLeg, Foot
--- vr/avatar/rig/finger = { side, finger, segment, curl_axis }: each segment (`LeftIndex2`)
+-- avatar/rig/finger = { side, finger, segment, curl_axis }: each segment (`LeftIndex2`)
 --
 -- The topmost node the solve writes, the armature on most rigs, has a handle with `role = "Top"`
 -- and no part: a calibration grows it about the model's origin.
@@ -518,9 +520,9 @@ function Discover.build(nodes, names)
     for role, bone in pairs(bones) do
         local side = role:match("^Left") and "left" or role:match("^Right") and "right" or nil
         if SPINE[role] then
-            handle(bone.at, role, bone, "vr/avatar/rig/spine", { front = bone.front, height = bone.height, from_look = bone.from_look })
+            handle(bone.at, role, bone, "avatar/rig/spine", { front = bone.front, height = bone.height, from_look = bone.from_look })
         elseif role:match("Leg$") or role:match("Foot$") then
-            handle(bone.at, role, bone, "vr/avatar/rig/leg", {
+            handle(bone.at, role, bone, "avatar/rig/leg", {
                 side = side, bend = bone.bend, height = bone.height, from_hips = bone.from_hips,
                 rest_in_upper = bone.rest_in_upper, stance = bone.stance, rest_facing = bone.rest_facing,
             })
@@ -528,12 +530,12 @@ function Discover.build(nodes, names)
             -- the hand's palm faces the normal of its length and its thumb's first segment
             local thumb = role:match("Hand$") and finger_bones[side] and finger_bones[side].thumb
             local palm = thumb and thumb[1] and bone.dir and Vec3.cross(bone.dir, Vec3.normalize(thumb[1].rest_p))
-            handle(bone.at, role, bone, "vr/avatar/rig/arm", {
+            handle(bone.at, role, bone, "avatar/rig/arm", {
                 side = side, bend = bone.bend, rest_in_upper = bone.rest_in_upper, rest_in_lower = bone.rest_in_lower,
                 palm = palm and Vec3.length_squared(palm) > 1e-8 and Vec3.normalize(palm) or nil,
             })
             for k, tw in ipairs(bone.twists or {}) do
-                handle(tw.at, role .. "Twist" .. k, capture(nodes, tw.at), "vr/avatar/rig/arm", { side = side, along = tw.along })
+                handle(tw.at, role .. "Twist" .. k, capture(nodes, tw.at), "avatar/rig/arm", { side = side, along = tw.along })
             end
         end
     end
@@ -542,7 +544,7 @@ function Discover.build(nodes, names)
         for finger, segs in pairs(set) do
             for k, seg in ipairs(segs) do
                 handle(seg.at, S .. string.upper(string.sub(finger, 1, 1)) .. string.sub(finger, 2) .. k, seg,
-                    "vr/avatar/rig/finger", { side = side, finger = finger, segment = k, curl_axis = seg.curl_axis })
+                    "avatar/rig/finger", { side = side, finger = finger, segment = k, curl_axis = seg.curl_axis })
             end
         end
     end
@@ -613,6 +615,8 @@ function Discover.build(nodes, names)
     measure.arm_right = measure.upper_right + measure.lower_right
     -- the eyes sit about two fifths of the way up the head bone, above the model's floor
     measure.eye_height = offset(nodes, nil, sem.Head).y + 0.4 * len("Head")
+    -- a frame looking the way the model faces, for a part whose request gives no yaw of its own
+    measure.look_yaw = math.atan(-front.x, -front.z)
 
     local unmapped = {}
     for _, role in ipairs({ "Neck", "Spine", "Chest", "UpperChest", "LeftShoulder", "LeftUpperArm", "LeftLowerArm",
@@ -692,26 +696,26 @@ end
 -- The rig is looked for when it is added, and again after a reload, which reaps the handles this
 -- script spawned.
 app:add_systems(First, {
-    Query[{ added = { "vr/avatar/rig" } }],
+    Query[{ added = { "avatar/rig" } }],
     Commands,
 }, function(added, commands)
     for _, e in ipairs(added:iter()) do
-        commands:entity(e:id()):insert({ ["vr/avatar/rig/settle"] = SETTLE })
+        commands:entity(e:id()):insert({ ["avatar/rig/settle"] = SETTLE })
     end
-end):in_set("vr/avatar/rig/look")
+end):in_set("avatar/rig/look")
 
 -- Each scene spawned on the model is a skeleton to find again, with a whole budget. Assets download on
 -- demand and can be switched out, so a scene may arrive after discovery gave up, replace the one a
 -- rig was found on, or come with another model named.
 app:add_observer(On[SceneInstanceReady], {
     Query[{ with = { "animation/model", "ChildOf" } }],
-    Query[{ with = { "vr/avatar/rig" } }],
+    Query[{ with = { "avatar/rig" } }],
     Commands,
 }, function(event, models, carriers, commands)
     local model = models:iter_many({ event.entity })[1]
     local e = model and carriers:iter_many({ model:get("ChildOf") })[1]
     if e then
-        commands:entity(e:id()):insert({ ["vr/avatar/rig/settle"] = SETTLE })
+        commands:entity(e:id()):insert({ ["avatar/rig/settle"] = SETTLE })
     end
 end)
 
@@ -720,8 +724,8 @@ end)
 -- tries. The tree is rebuilt from the depth-first walk and each node's count of children.
 app:add_systems(Update, {
     Query[{
-        with = { "vr/avatar/rig", Mut["vr/avatar/rig/settle"], "Children" },
-        optional = { "vr/avatar/rig/bones", "vr/avatar/rig/names" },
+        with = { "avatar/rig", Mut["avatar/rig/settle"], "Children" },
+        optional = { "avatar/rig/bones", "avatar/rig/names" },
     }],
     Query[{ with = { "animation/model" }, optional = { "Children" } }],
     Query[{
@@ -731,7 +735,7 @@ app:add_systems(Update, {
     Commands,
 }, function(carriers, models, nodes, commands)
     for _, e in ipairs(carriers:iter_mut()) do
-        local settle = e:get_mut("vr/avatar/rig/settle")
+        local settle = e:get_mut("avatar/rig/settle")
         settle.frames_left = settle.frames_left - 1
         local model = models:iter_many(e:get("Children"))[1]
         local list = model and nodes:iter_descendants_depth_first(model:id()) or {}
@@ -785,19 +789,19 @@ app:add_systems(Update, {
                     open[#open + 1] = { at = k, left = n }
                 end
             end
-            local rig, missing, handles = Discover.build(tree, with_names(e:get("vr/avatar/rig/names")))
+            local rig, missing, handles = Discover.build(tree, with_names(e:get("avatar/rig/names")))
             if rig then
-                local was = e:get("vr/avatar/rig")
+                local was = e:get("avatar/rig")
                 rig.ready = true
                 rig.revision = (was and was.revision or 0) + 1
-                for _, old in ipairs(e:get("vr/avatar/rig/bones") or {}) do
+                for _, old in ipairs(e:get("avatar/rig/bones") or {}) do
                     commands:entity(old):try_despawn()
                 end
                 for _, h in ipairs(handles) do
                     h.link.entity = rows[h.index]:id()
                     local spawned = {
-                        ["vr/avatar/rig/bone"] = h.link,
-                        ["vr/avatar/rig/of"] = { entity = e:id() },
+                        ["avatar/rig/bone"] = h.link,
+                        ["avatar/rig/of"] = { entity = e:id() },
                         ["core/net/sync"] = false,
                     }
                     if h.part then
@@ -805,12 +809,12 @@ app:add_systems(Update, {
                     end
                     commands:spawn(spawned)
                 end
-                commands:entity(e:id()):insert({ ["vr/avatar/rig"] = {
+                commands:entity(e:id()):insert({ ["avatar/rig"] = {
                     ready = true, revision = rig.revision, measure = rig.measure, unmapped = rig.unmapped,
                 } })
-                commands:entity(e:id()):remove("vr/avatar/rig/settle")
+                commands:entity(e:id()):remove("avatar/rig/settle")
                 found = true
-                print(string.format("[vr/avatar/rig] found on %s: %d bones in a chain of %d, %d handles, unmapped [%s]",
+                print(string.format("[avatar/rig] found on %s: %d bones in a chain of %d, %d handles, unmapped [%s]",
                     e:id(), #rig.chain, #rows, #handles, table.concat(rig.unmapped, ",")))
             else
                 why = "missing " .. table.concat(missing, ", ")
@@ -818,29 +822,29 @@ app:add_systems(Update, {
         end
         if settle.frames_left <= 0 and not found then
             why = why or (model and "the skeleton never settled" or "no model")
-            commands:entity(e:id()):insert({ ["vr/avatar/rig"] = { ready = false, error = why } })
-            commands:entity(e:id()):remove("vr/avatar/rig/settle")
-            print(string.format("[vr/avatar/rig] none on %s: %s", e:id(), why))
+            commands:entity(e:id()):insert({ ["avatar/rig"] = { ready = false, error = why } })
+            commands:entity(e:id()):remove("avatar/rig/settle")
+            print(string.format("[avatar/rig] none on %s: %s", e:id(), why))
         end
     end
-end):in_set("vr/avatar/rig/discover")
+end):in_set("avatar/rig/discover")
 
--- `vr/avatar/rig` taken off a body that stays: its handles go. A despawned body takes its handles
+-- `avatar/rig` taken off a body that stays: its handles go. A despawned body takes its handles
 -- by `linked_spawn`.
 app:add_systems(First, {
-    Query[{ removed = { "vr/avatar/rig" }, optional = { "vr/avatar/rig/bones" } }],
+    Query[{ removed = { "avatar/rig" }, optional = { "avatar/rig/bones" } }],
     Commands,
 }, function(removed, commands)
     for _, e in ipairs(removed:iter()) do
-        for _, handle in ipairs(e:get("vr/avatar/rig/bones") or {}) do
+        for _, handle in ipairs(e:get("avatar/rig/bones") or {}) do
             commands:entity(handle):try_despawn()
         end
     end
-end):in_set("vr/avatar/rig/removed")
+end):in_set("avatar/rig/removed")
 
 return {
     relationships = {
-        ["vr/avatar/rig/bone"] = { target = "vr/avatar/rig/handles", linked_spawn = true },
-        ["vr/avatar/rig/of"] = { target = "vr/avatar/rig/bones", linked_spawn = true },
+        ["avatar/rig/bone"] = { target = "avatar/rig/handles", linked_spawn = true },
+        ["avatar/rig/of"] = { target = "avatar/rig/bones", linked_spawn = true },
     },
 }

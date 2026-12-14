@@ -16,7 +16,7 @@ local Vec3 = require("bevy::math::Vec3")
 local suite = helpers.create_suite("AvatarVisibleSuite")
 
 local IDENTITY = { x = 0, y = 0, z = 0, w = 1 }
-local MODEL = { model = "modules/vr/avatar/tests/fixtures/humanoid_mixamo", scene = ".gltf#Scene0", clips = {} }
+local MODEL = { model = "modules/avatar/tests/fixtures/humanoid_mixamo", scene = ".gltf#Scene0", clips = {} }
 -- the left controller ahead and to the side, in the body's space
 local REACH = { x = 0.35, y = 0.35, z = 0.2 }
 
@@ -49,6 +49,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         commands:spawn({
             ["zz/body"] = { name = b.name },
             ["vr/avatar"] = { hide_head = false },
+            avatar = {},
             ["vr/avatar/pose"] = tracked(),
             ["core/net/owner"] = b.owner,
             ["core/net/sync"] = false,
@@ -68,7 +69,7 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
 end)
 
 local function named(world, marker, name)
-    for _, e in ipairs(world:query({ with = { marker, "Transform" }, optional = { "vr/avatar/rig" } })) do
+    for _, e in ipairs(world:query({ with = { marker, "Transform" }, optional = { "avatar/rig" } })) do
         if e:get(marker).name == name then return e end
     end
 end
@@ -104,7 +105,7 @@ local function after(seconds) return function() return t - mark > seconds end en
 step(function(world)
     for _, name in ipairs({ "front", "behind", "mine" }) do
         local e = named(world, "zz/body", name)
-        if not (e and e:get("vr/avatar/rig") and e:get("vr/avatar/rig").ready) then return false end
+        if not (e and e:get("avatar/rig") and e:get("avatar/rig").ready) then return false end
     end
     for _, name in ipairs({ "grown", "loader" }) do
         local e = named(world, "zz/box", name)

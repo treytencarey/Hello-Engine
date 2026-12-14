@@ -22,7 +22,7 @@ How near and how seen an entity is from this client, for mods that do less work 
 
 ## Notes
 
-- Users: `vr/avatar` (a body's solve, within its `detail.body`) and `vr/avatar/fingers` (within its `within`).
+- Users: `avatar` (a body's solve, within its `detail.body`) and `avatar/fingers` (within its `within`).
 - A mod's own player is near its camera anyway; a mod that must always work on this client's own entity says so itself.
 - Cost (release, headless): about 0.02 ms an entity with no camera, about 0.09 ms with one, most of it the walk to its meshes.
 - `tests/test_lod.lua` (headless): no camera reads near and seen; the nearest active camera, rounded, an inactive one not counted; `step`; a move rounding the same writes nothing; one past it writes; taken off, the view goes. The windowed `seen` is shown by `vr/avatar/tests/test_avatar_visible.lua` (a body behind the camera not posed).

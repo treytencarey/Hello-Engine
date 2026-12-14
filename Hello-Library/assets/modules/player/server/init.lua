@@ -38,6 +38,7 @@ app:add_systems(First, {
             ["sidebar/file_browser"] = {},
             ["git/panel"] = {},
             ["player/vr"] = {},
+            avatar = {},
             ["scope/portal/console/user"] = {},
         })
     end
@@ -143,6 +144,7 @@ app:add_systems(First, {
             "sidebar/file_browser",
             "git/panel",
             "player/vr",
+            "avatar",
             "scope/portal/console/user",
         },
     }],
@@ -166,6 +168,7 @@ app:add_systems(First, {
             "sidebar/file_browser",
             "git/panel",
             "player/vr",
+            "avatar",
             "scope/portal/console/user")
     end
 end):in_set("player/removed")
