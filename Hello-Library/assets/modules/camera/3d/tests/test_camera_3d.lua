@@ -142,6 +142,16 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
     elseif phase == "moved" and clock > 0.3 then
         local ok, got = placed(world, first_eye, { x = 2, y = 1, z = 1 }, -1, 0.4)
         suite.assert_test("D5_changing_the_offset_moves_the_eye", ok, got)
+        -- A player scaled 0.85 with its first-person eye on its eyes: the offset stays world space.
+        me:patch({ Transform = { scale = { x = 0.85, y = 0.85, z = 0.85 } },
+            ["camera/3d"] = { offset = { x = 0, y = 0.66, z = 0.075 } } })
+        step("scaled")
+
+    elseif phase == "scaled" and clock > 0.3 then
+        local ok, got = placed(world, first_eye, { x = 2, y = 0.66, z = 3.075 }, -1, 0.4)
+        suite.assert_test("D11_on_a_carrier_scaled_0_85_the_eye_sits_at_the_world_offset", ok, got)
+        me:patch({ Transform = { scale = { x = 1, y = 1, z = 1 } },
+            ["camera/3d"] = { offset = { x = 0, y = 1, z = -2 } } })
         commands:entity(me:id()):remove("core/net/owner")
         step("away")
 

@@ -466,9 +466,10 @@ end):in_set("scope/portal/view/label")
         return not watching and not (touched:is_empty() and moved:is_empty() and ways:is_empty())
     end)
 
--- Each frame, as a camera follows: the label stands 0.5 m over the top of its portal (its own mesh
--- and its mesh children, the label left out; 1.2 m for a 3d portal and 2 m for a door until their
--- bounds are known), turned about Y so its face looks at this client's eye.
+-- Each frame, as a camera follows: the label stands 0.5 m (world) over the top of its portal (its own
+-- mesh and its mesh children, the label left out; 1.2 m for a 3d portal and 2 m for a door until
+-- their bounds are known), that top in the portal's own units turned to world metres by its world
+-- scale, and turned about Y so its face looks at this client's eye.
 app:add_systems(Update, {
     Query[{ with = { "scope/portal/view/label", "ChildOf", Mut["transform/follow"] } }],
     Query[{
@@ -497,11 +498,13 @@ app:add_systems(Update, {
                 if top == nil or y > top then top = y end
             end
             top = top or (p:get("scope/portal/view").mode == "3d" and 1.2 or 2.0)
-            local offset = { x = 0, y = top + 0.5, z = 0 }
+            -- The top is in the portal's own units; transform/follow's offset is world metres.
+            local placed = p.GlobalTransform:compute_transform()
+            local offset = { x = 0, y = top * placed.scale.y + 0.5, z = 0 }
             local follow = l:get("transform/follow")
             local rotation = follow.rotation
             if seen ~= nil then
-                local at = p.GlobalTransform:compute_transform().translation
+                local at = placed.translation
                 local dx, dz = seen.x - at.x, seen.z - at.z
                 if dx * dx + dz * dz > 1e-6 then
                     rotation = Quat.from_rotation_y((math.atan2 or math.atan)(dx, dz))

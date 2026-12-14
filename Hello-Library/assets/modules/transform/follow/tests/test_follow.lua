@@ -56,6 +56,25 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
             },
         }):id()
         commands:entity(parent:id()):add_child(child_id)
+        -- The follow-offset spec's two parents: one unscaled, one turned and scaled 0.5.
+        local function pair(name, transform, offset)
+            local p = commands:spawn({
+                ["zz/name"] = { name = name },
+                ["core/net/sync"] = false,
+                Transform = transform,
+            })
+            local c = commands:spawn({
+                ["zz/name"] = { name = name .. "_child" },
+                ["core/net/sync"] = false,
+                Transform = {},
+                ["transform/follow"] = { rotation = { x = 0, y = 0, z = 0, w = 1 }, offset = offset },
+            }):id()
+            commands:entity(p:id()):add_child(c)
+        end
+        pair("plain", { translation = { x = 1, y = 0, z = 0 } }, { x = 0, y = 2, z = 0 })
+        pair("scaled", {
+            translation = { x = 1, y = 0, z = 0 }, rotation = QUARTER, scale = { x = 0.5, y = 0.5, z = 0.5 },
+        }, { x = 0.3, y = 2, z = 0 })
         step("placed")
 
     -- The mod loads when the child appears and its first run can come frames later than its
@@ -68,6 +87,18 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         suite.assert_test("T2_the_child_sits_at_its_world_offset",
             near(t.translation.x, 5) and near(t.translation.y, 1.5) and near(t.translation.z, 2),
             string.format("at %.3f %.3f %.3f", t.translation.x, t.translation.y, t.translation.z))
+        local plain = world_transform(world, find(world, "plain_child"))
+        suite.assert_test("T4_unscaled_parent_the_child_at_1_2_0",
+            near(plain.translation.x, 1) and near(plain.translation.y, 2) and near(plain.translation.z, 0),
+            string.format("at %.3f %.3f %.3f", plain.translation.x, plain.translation.y, plain.translation.z))
+        local scaled = world_transform(world, find(world, "scaled_child"))
+        suite.assert_test("T5_scaled_turned_parent_the_child_at_1_3_2_0",
+            near(scaled.translation.x, 1.3) and near(scaled.translation.y, 2) and near(scaled.translation.z, 0),
+            string.format("at %.3f %.3f %.3f", scaled.translation.x, scaled.translation.y, scaled.translation.z))
+        suite.assert_test("T6_scaled_turned_parent_the_child_keeps_identity_world_rotation",
+            near(scaled.rotation.x, 0) and near(scaled.rotation.y, 0) and near(scaled.rotation.z, 0)
+                and near(math.abs(scaled.rotation.w), 1),
+            string.format("rotation %.3f %.3f %.3f %.3f", scaled.rotation.x, scaled.rotation.y, scaled.rotation.z, scaled.rotation.w))
         body:patch({ Transform = { translation = { x = -3, y = 0, z = 1 } } })
         step("moved")
 

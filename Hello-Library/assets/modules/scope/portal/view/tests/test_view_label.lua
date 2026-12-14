@@ -17,6 +17,8 @@
 --   L9  the label is one line, "<name>  ·  <branch>  ·  <count>", over eight dark copies set off
 --       around it (its outline), on a transparent screen with no background; a changed line gets a
 --       fresh image
+--   L10 a portal scaled 2 whose top is 1 m up in its own units has its label 2.5 m over it in world
+--       space
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -34,6 +36,7 @@ local HERE = "github:zzlabel/here:main"
 local OTHER = "github:ZzLabel/Other-World:dev"
 local DOOR = "github:zzlabel/door/Hello:main"
 local LATER = "github:zzlabel/later:main"
+local BIG = "github:zzlabel/big:main"
 
 local eye
 app:add_systems(Startup, { Commands }, function(commands)
@@ -127,6 +130,10 @@ app:add_systems(Update, { World, Commands, ResMut[Assets[Mesh]] }, function(worl
         door_kid = commands:spawn({ Mesh3d = meshes:add(Cuboid.new(1, 2, 0.2)),
             Aabb = { center = { x = 0, y = 1, z = 0 }, half_extents = { x = 0.5, y = 1, z = 0.1 } },
             Transform = { translation = { x = 0, y = 0.5, z = 0 } }, ["core/net/sync"] = false, ChildOf = door }):id()
+        commands:spawn({ ["scope/portal"] = { target = BIG }, ["scope/portal/view"] = { mode = "3d" },
+            Aabb = { center = { x = 0, y = 0.5, z = 0 }, half_extents = { x = 0.5, y = 0.5, z = 0.1 } },
+            Transform = { translation = { x = -10, y = 1, z = 0 }, scale = { x = 2, y = 2, z = 2 } },
+            ["core/net/sync"] = false, ["zz/label/p"] = { name = "big" } })
         step("labelled")
 
     elseif phase == "labelled" and #labels_of(world, portal(world, "a")) == 1 and lines_of(world, labels_of(world, portal(world, "a"))[1]).text ~= nil
@@ -147,6 +154,15 @@ app:add_systems(Update, { World, Commands, ResMut[Assets[Mesh]] }, function(worl
         T("L5_it_stands_over_a_3d_portal", near(follow.offset.y, 1.7) and near(follow.offset.x, 0),
             tostring(follow.offset.y))
         T("L5_and_faces_the_eye", near(yaw_of(follow), math.pi / 2), tostring(yaw_of(follow)))
+        local big = portal(world, "big")
+        local big_label = labels_of(world, big)[1]
+        local up
+        if big_label ~= nil then
+            up = world:get_entity(big_label:id()).GlobalTransform:compute_transform().translation.y
+                - world:get_entity(big:id()).GlobalTransform:compute_transform().translation.y
+        end
+        T("L10_a_portal_scaled_2_has_its_label_2_5_m_over_it_in_world_space", near(up, 2.5)
+            and near(big_label:get("transform/follow").offset.y, 2.5), tostring(up))
         local door_label = labels_of(world, portal(world, "door"))[1]
         local door_follow = door_label and door_label:get("transform/follow")
         T("L6_a_door_s_label_stands_over_its_mesh_children", door_follow ~= nil and near(door_follow.offset.y, 3.0),
