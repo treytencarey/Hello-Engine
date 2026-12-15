@@ -19,6 +19,11 @@
 --        own turn: it faces where it was handed, with the head where it is
 --   CV13 ...and with `movement_direction = "body"`, the rig starts at the yaw as handed
 --   CV14 `camera/vr/lift` raises the rig by its `y`, and its removal lowers it again
+--   CV15 the headset's eyes (`VmXrEyeCamera`, spawned here as the engine does) are marked as the
+--        player's lenses, listed in its `camera/lenses` beside the window's camera, and take the
+--        world's `camera/look`; despawned and
+--        spawned anew, they are marked again; `camera/vr` removed, no eye carries `camera/lens`.
+--        It needs an engine that reflects `VmXrEyeCamera`: with an older one the spawn fails.
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -252,9 +257,87 @@ step(after(0.3), function(world, commands)
     suite.assert_test("CV14_a_lift_raises_the_rig", close(y, 0.5), string.format("%.3f", y))
     commands:entity(me:id()):remove("camera/vr/lift")
 end)
-step(after(0.3), function(world)
+step(after(0.3), function(world, commands)
     local y = carrier(world, "me"):get("VmXrRig").translation.y
     suite.assert_test("CV14_and_its_removal_lowers_it", close(y, 0.1), string.format("%.3f", y))
+    -- "me" is this client's only player in VR from here on, as a client has one.
+    for _, name in ipairs({ "handed_head", "handed_body" }) do
+        commands:entity(carrier(world, name):id()):remove("camera/vr")
+    end
+end)
+
+-- The engine's eye cameras, as `vm_vr_stereo` spawns them: roots, not the player's children.
+local function spawn_eyes(commands)
+    for eye = 0, 1 do
+        commands:spawn({
+            Camera3d = {},
+            Camera = { order = -10 - eye, is_active = false },
+            Transform = {},
+            VmXrEyeCamera = { eye = eye },
+            ["core/net/sync"] = false,
+        })
+    end
+end
+
+local function eyes_of(world)
+    return world:query({ with = { "VmXrEyeCamera" }, optional = { "camera/lens" } })
+end
+
+local function eyes_marked_for(world, id)
+    local n = 0
+    for _, eye in ipairs(eyes_of(world)) do
+        local lens = eye:get("camera/lens")
+        if lens ~= nil and lens.entity == id then n = n + 1 end
+    end
+    return n
+end
+
+step(after(0.3), function(world, commands)
+    commands:spawn({ ["camera/look"] = { tonemapping = "Reinhard" }, ["core/net/sync"] = false })
+    spawn_eyes(commands)
+end)
+local function eyes_looked(world)
+    local n = 0
+    for _, eye in ipairs(eyes_of(world)) do
+        if world:get_entity(eye:id()):get("Tonemapping") == "Reinhard" then n = n + 1 end
+    end
+    return n
+end
+
+-- The look is written in `PostUpdate`, a frame part after the eyes are marked.
+step(function(world)
+    return eyes_marked_for(world, carrier(world, "me"):id()) == 2 and (eyes_looked(world) == 2 or t - mark > 3)
+end, function(world, commands)
+    local me = carrier(world, "me")
+    local listed = world:get_entity(me:id()):get("camera/lenses") or {}
+    local eyes, mirror = 0, false
+    local mirror_id = mirrors_of(world, me)[1]:id()
+    for _, lens in ipairs(listed) do
+        local e = world:get_entity(lens)
+        if e ~= nil and e:has("VmXrEyeCamera") then eyes = eyes + 1 end
+        mirror = mirror or lens == mirror_id
+    end
+    suite.assert_test("CV15_both_eyes_are_the_players_lenses_beside_the_window", eyes == 2 and mirror and #listed == 3,
+        string.format("eyes=%d mirror=%s listed=%d", eyes, tostring(mirror), #listed))
+    suite.assert_test("CV15_and_both_take_the_worlds_look", eyes_looked(world) == 2, tostring(eyes_looked(world)))
+    for _, eye in ipairs(eyes_of(world)) do
+        commands:entity(eye:id()):despawn()
+    end
+end)
+step(function(world) return #eyes_of(world) == 0 end, function(world, commands)
+    spawn_eyes(commands)
+end)
+step(function(world) return eyes_marked_for(world, carrier(world, "me"):id()) == 2 end, function(world, commands)
+    suite.assert_test("CV15_eyes_spawned_anew_are_marked_again", #eyes_of(world) == 2, tostring(#eyes_of(world)))
+    commands:entity(carrier(world, "me"):id()):remove("camera/vr")
+end)
+step(after(0.5), function(world)
+    local marked = 0
+    for _, eye in ipairs(eyes_of(world)) do
+        if eye:has("camera/lens") then marked = marked + 1 end
+    end
+    suite.assert_test("CV15_leaving_vr_unmarks_every_eye", #eyes_of(world) == 2 and marked == 0,
+        string.format("eyes=%d marked=%d", #eyes_of(world), marked))
 end)
 
 local done = false

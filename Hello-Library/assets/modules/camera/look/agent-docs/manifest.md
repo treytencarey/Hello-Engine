@@ -44,7 +44,8 @@ commands:spawn({ ["camera/look"] = { tonemapping = "AgX", exposure_ev100 = 9.7, 
 - The mod loads with the first look and stops a frame after the last has gone, after putting the lenses back. A world without a look keeps its cameras as their mods made them.
 - Only marked cameras are written. A camera with no `camera/lens` (a game's camera mod that does not mark its cameras) keeps its own tonemapping and exposure, which shows on screen at once.
 - A carrier's own view (`camera/view`, colour grading) is the `camera` base's and goes on top of the look.
-- In VR, the headset's eyes belong to the engine and are not marked: only the window's camera takes the look.
+- It writes only `Tonemapping`, `Exposure`, `AmbientLight`, `Bloom` and `Smaa` on a lens, and removes only those. Any other component on a lens belongs to the mod that put it there (the `camera` manifest's open lenses), and stays.
+- In VR, the headset's eyes are lenses (`camera/vr` marks them), so the headset takes the look as the window does.
 - With two looks in the world, which is first is the engine's query order. Keep one.
 - `Exposure` does not read back into Lua; it is written, never read.
 - Suite: `tests/test_camera_look.lua`, headless (L0 nothing written before a look, and the eye is marked as its carrier's lens; L1 an existing `camera/3d` eye takes the look; L2 an unmarked camera is never written; L3 a camera marked later takes it; L4 with two looks the first is applied; L5 the first removed, the other is applied, without what it leaves out; L6 a hot reload keeps the look, and a change after it still reaches every lens; L7 the last look removed puts back the defaults).

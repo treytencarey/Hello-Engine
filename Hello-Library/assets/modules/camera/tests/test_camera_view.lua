@@ -2,7 +2,8 @@
 -- A carrier's view, asked for by keyed entries, on its own lenses only (the engine's
 -- `camera/lenses` list): its `camera/3d` eye and a camera marked as showing it, never another
 -- carrier's eye or an unmarked camera. A headless host gives a Camera3d none of its render
--- components, so a `ColorGrading` read on one was written by the base.
+-- components, so a `ColorGrading` read on one was written by the base. A game's `DistanceFog` on
+-- the lenses stays through a view and a world's `camera/look` coming and going (V7).
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -46,6 +47,20 @@ local function grading(world, id)
     return { saturation = g.global.post_saturation, exposure = g.global.exposure }
 end
 
+-- A game's `DistanceFog` on a camera: its `directional_light_exponent`, nil when there is none.
+local function fog(world, id)
+    local e = id and world:get_entity(id)
+    local f = e and e:get("DistanceFog")
+    return f and f.directional_light_exponent
+end
+
+-- The look's ambient on a camera: its brightness, nil when there is none.
+local function ambient(world, id)
+    local e = id and world:get_entity(id)
+    local a = e and e:get("AmbientLight")
+    return a and a.brightness
+end
+
 local function near(a, b) return type(a) == "number" and math.abs(a - b) < 1e-3 end
 
 local function says(g)
@@ -53,7 +68,7 @@ local function says(g)
 end
 
 local phase, clock = "spawn", 0
-local mine, yours, fixed, theirs, plain
+local mine, yours, fixed, theirs, plain, look
 
 app:add_systems(Update, { World, Commands }, function(world, commands)
     clock = clock + (world:delta_time() or 0)
@@ -152,6 +167,36 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
             near(m.saturation, 1) and near(m.exposure, 0) and near(f.saturation, 1) and near(f.exposure, 0),
             says(m) .. " / " .. says(f))
         suite.assert_test("V4_an_unmarked_camera_is_still_unwritten", p.saturation == nil, says(p))
+        -- A game's effect on the lenses (the open-lens contract): the library never touches it.
+        for _, lens in ipairs({ mine, fixed }) do
+            commands:entity(lens):insert({ DistanceFog = { directional_light_exponent = 3 } })
+        end
+        step("fogged")
+
+    elseif phase == "fogged" and (fog(world, mine) and fog(world, fixed) or clock > 10) then
+        commands:entity(me:id()):insert({ ["camera/view"] = { sanity = { saturation = 0.5 } } })
+        look = commands:spawn({
+            ["camera/look"] = { ambient_brightness = 50, bloom = 0.2 },
+            ["core/net/sync"] = false,
+        }):id()
+        step("looked")
+
+    elseif phase == "looked" and (near(grading(world, mine).saturation, 0.5) and near(ambient(world, mine), 50)
+        or clock > 10) then
+        suite.assert_test("V7_a_foreign_component_survives_a_view_and_a_look",
+            near(fog(world, mine), 3) and near(fog(world, fixed), 3),
+            "fog=" .. tostring(fog(world, mine)) .. " / " .. tostring(fog(world, fixed))
+                .. " ambient=" .. tostring(ambient(world, mine)))
+        commands:entity(me:id()):remove("camera/view")
+        commands:entity(look):despawn()
+        step("unlooked")
+
+    elseif phase == "unlooked" and (near(grading(world, mine).saturation, 1) and ambient(world, mine) == nil
+        or clock > 10) then
+        suite.assert_test("V7_and_survives_both_going",
+            near(fog(world, mine), 3) and near(fog(world, fixed), 3) and ambient(world, mine) == nil,
+            "fog=" .. tostring(fog(world, mine)) .. " / " .. tostring(fog(world, fixed))
+                .. " ambient=" .. tostring(ambient(world, mine)))
         phase = "done"
         suite.finish("CameraViewSuite")
     end

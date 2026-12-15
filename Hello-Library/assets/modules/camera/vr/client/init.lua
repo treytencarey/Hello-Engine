@@ -114,6 +114,31 @@ app:add_systems(First, {
     end
 end):in_set("camera/vr/teardown")
 
+-- The headset's eyes are this client's player's lenses, so they take its `camera/view`, the world's
+-- `camera/look` and any open-lens effect, as the window does. The engine spawns them (`VmXrEyeCamera`),
+-- as roots, and spawns them again on a resolution change; `camera` going from its last carrier takes
+-- `camera/lens` off them. So it polls for an eye with no lens, which is none at all on a frame with
+-- nothing to mark.
+app:add_systems(First, {
+    Query[{ with = { "VmXrEyeCamera" }, without = { "camera/lens" } }],
+    Query[{ with = { "camera/vr", "core/net/owner" } }],
+    Query[{ with = { "core/net", "core/net/owns" } }],
+    Commands,
+}, function(eyes, carriers, own, commands)
+    if eyes:is_empty() then return end
+    local player
+    for _, e in ipairs(carriers:iter()) do
+        if own:contains(e:get("core/net/owner")) then
+            player = e:id()
+            break
+        end
+    end
+    if player == nil then return end
+    for _, eye in ipairs(eyes:iter()) do
+        commands:entity(eye:id()):insert({ ["camera/lens"] = { entity = player } })
+    end
+end):in_set("camera/vr/eyes")
+
 -- Follows, so it polls. It runs before walking, which reads `camera.yaw` in this frame. The rig's
 -- own yaw holds the stick's turn so far. A player with no rig yet (new, crossed in, or back here)
 -- starts it from `camera.yaw`, which a crossing hands over with the door's turn: as is for "body";
@@ -200,15 +225,21 @@ end):in_set("camera/vr/mirror")
 
 -- `camera/vr` was taken off an entity that stays: unbind unless `input` went too, as its bindings
 -- go with it and a patch landing after that would bring them back. `removed` also fires on despawn.
--- The mirror goes by `mod_registry`.
+-- The mirror goes by `mod_registry`. The headset's eyes it marked for the carrier lose `camera/lens`.
 app:add_systems(First, {
     Query[{
         removed = { "camera/vr" },
         optional = { "input", "input/game", "VmXrRig" },
     }],
+    Query[{ with = { "VmXrEyeCamera", "camera/lens" } }],
     Commands,
-}, function(carriers, commands)
+}, function(carriers, eyes, commands)
     for _, e in ipairs(carriers:iter()) do
+        for _, eye in ipairs(eyes:iter()) do
+            if eye:get("camera/lens").entity == e:id() then
+                commands:entity(eye:id()):remove("camera/lens")
+            end
+        end
         local carrier = commands:get_entity(e:id())
         if carrier ~= nil then
             if e:has("VmXrRig") then

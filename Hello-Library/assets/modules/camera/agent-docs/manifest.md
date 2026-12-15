@@ -15,10 +15,19 @@ It also holds what other mods ask of a carrier's view (`camera/view`), applied t
 
 - `camera = { yaw = <radians>, pitch = <radians>, distance = <metres from the target>, height = <metres above the target>, offset = { x, y, z } }`. Fields missing when it is added get defaults (yaw 0, pitch -0.3, distance 8, height 1.5, offset { x = 1, y = 0, z = 0 }). State carried from another world is kept.
 - `camera/view = { [<asker>] = { saturation, exposure_offset } }`, on a carrier: standing requests, one entry per asking mod, keyed by that mod's name. Each asker writes and removes only its own entry. The entries combine: saturations multiply (missing is 1), exposure offsets add, in EV (missing is 0). Client only; this mod declares no sync for it.
-- `camera/lens = { entity = <the carrier> }`: on a camera, put there by the camera mod that spawns it. It says the camera shows that carrier's view: it takes the carrier's `camera/view` and the world's `camera/look`. `camera/3d`'s eye and `camera/vr`'s window camera carry it, naming their player. A game's own camera mod puts it on its cameras to take part, naming the carrier whose view it shows (a fixed viewpoint names the player it shows). A declared relationship, in the client half's return value: `relationships = { ["camera/lens"] = { target = "camera/lenses" } }`. A mod that marks cameras declares the same pair, since it may load before this one. Client only, never synced.
+- `camera/lens = { entity = <the carrier> }`: on a camera, put there by the camera mod that spawns it. It says the camera shows that carrier's view: it takes the carrier's `camera/view` and the world's `camera/look`. `camera/3d`'s eye, `camera/vr`'s window camera and the headset's eyes carry it, naming their player. A game's own camera mod puts it on its cameras to take part, naming the carrier whose view it shows (a fixed viewpoint names the player it shows). A declared relationship, in the client half's return value: `relationships = { ["camera/lens"] = { target = "camera/lenses" } }`. A mod that marks cameras declares the same pair, since it may load before this one. Client only, never synced.
 - `camera/lenses = { <entity>, ... }`: on the carrier, kept by the engine: the cameras marked as its lenses. Added with the first, removed with the last; read only.
 
 The view is written onto each lens as Bevy's `ColorGrading` (`global.post_saturation`, `global.exposure`). Nothing else touches a lens's grading.
+
+## Open lenses
+
+A lens takes effect components from other mods, so a game puts its own camera effect (`VolumetricFog`, `DistanceFog`, ...) on the player's cameras with no library change.
+
+- The library writes only `ColorGrading` (this mod) and `Tonemapping`, `Exposure`, `AmbientLight`, `Bloom`, `Smaa` (`camera/look`) on a lens. A game must not write those. Every other component on a lens belongs to the mod that wrote it, and the library never removes or overwrites it.
+- A writer puts its component on every lens it wants, new ones included. It adds on `camera/lens` added (the frame a lens is marked, as a respawned headset eye is) and on its own trigger's edge. It removes its own from every lens when its trigger goes. A despawned lens takes the component with it.
+- Each component has one writer. Two mods that write the same one conflict, and their manifests say so.
+- Check an effect in a headset before a game relies on it: the eyes have a custom projection and per-eye targets.
 
 ## Systems
 
@@ -68,5 +77,5 @@ return { relationships = { ["camera/lens"] = { target = "camera/lenses" } } }
 - `camera/view` and `camera/lens` are parts of `camera`. When `camera` leaves a carrier that stays, the registry takes `camera/view` off it and despawns its descendants marked `camera/lens` (as the eye goes with `camera/3d`). When `camera`'s last carrier on a side goes, `camera/lens` is taken off every camera, those that are not a carrier's child too. A game's camera mod that marks a camera outside its carrier marks it again when a carrier gains `camera` (`added = { "camera" }`).
 - Only marked cameras are written. A camera with no `camera/lens` keeps what its mod gave it.
 - Bevy 0.17 has no vignette, so the view starts with colour grading.
-- In VR, only the window's camera is marked: the headset's eyes belong to the engine, so the headset shows neither the view nor the look.
-- Suites: `tests/test_camera_view.lua`, headless (V0 a lens whose carrier asks nothing is neutral, and the carrier lists its lenses; V1 two askers combine; V2 a marked camera outside the carrier takes its view; V3 another carrier's eye, and a lens marked for it while the first has a view, stay neutral; V4 an unmarked camera is never written; V5 one asker removed leaves the other; V6 the view removed puts back neutral grading).
+- In VR, the player's lenses are the window's camera and the headset's eyes. The eyes are the engine's `VmXrEyeCamera`, and `camera/vr` marks them while the player has it. The headset shows the view, the look and any open-lens effect, as the window does.
+- Suites: `tests/test_camera_view.lua`, headless (V0 a lens whose carrier asks nothing is neutral, and the carrier lists its lenses; V1 two askers combine; V2 a marked camera outside the carrier takes its view; V3 another carrier's eye, and a lens marked for it while the first has a view, stay neutral; V4 an unmarked camera is never written; V5 one asker removed leaves the other; V6 the view removed puts back neutral grading; V7 a foreign component on a lens survives a view and a look change).
