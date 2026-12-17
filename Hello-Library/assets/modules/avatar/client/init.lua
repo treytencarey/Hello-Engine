@@ -1,6 +1,7 @@
--- The client half: the first request in `avatar/hands` brings the rig and the parts that pose the
--- body, and each frame the solve picks, per hand, the request that places it and the one that
--- closes its fingers, and fades each hand toward them. A body with no request pays for no rig.
+-- The client half: the first request in `avatar/hands` or `avatar/ragdoll` brings the rig and the
+-- parts that pose the body, and each frame the solve picks, per hand, the request that places it and
+-- the one that closes its fingers, and fades each hand toward them. A body with no request pays for
+-- no rig.
 --
 -- avatar/rig, avatar/arms, avatar/fingers: added here with the first request, a part only where the
 --     body has none, so a game's own tuning stays; taken off with `avatar`. `lod` comes with them and
@@ -125,20 +126,21 @@ local function next_fingers(was, win, weight, dt, times)
     return { asker = win.asker, curl = win.curl, pose = win.pose, from = from, blend = blend }
 end
 
--- The first request brings the rig, the solver and the parts.
+-- The first request, for the hands or to go limp (`avatar/ragdoll`), brings the rig, the solver and
+-- the parts.
 app:add_systems(First, {
     Query[{
         ["or"] = {
-            changed = { "avatar/hands" },
+            changed = { "avatar/hands", "avatar/ragdoll" },
             added = { "avatar" },
         },
-        with = { "avatar", "avatar/hands" },
-        optional = { "avatar/rig", "avatar/arms", "avatar/fingers", "lod" },
+        with = { "avatar" },
+        optional = { "avatar/hands", "avatar/ragdoll", "avatar/rig", "avatar/arms", "avatar/fingers", "lod" },
     }],
     Commands,
 }, function(asking, commands)
     for _, e in ipairs(asking:iter()) do
-        if next(e:get("avatar/hands")) == nil then
+        if next(e:get("avatar/hands") or {}) == nil and next(e:get("avatar/ragdoll") or {}) == nil then
             goto next_body
         end
         do
@@ -160,7 +162,8 @@ app:add_systems(First, {
     end
 end):in_set("avatar/attach")
 
--- `avatar` taken off a body that stays: the rig and the parts go. The registry takes the rest.
+-- `avatar` taken off a body that stays: the rig, the parts and a ragdoll's request go (the ragdoll
+-- despawns its bodies as its request leaves). The registry takes the rest.
 app:add_systems(First, {
     Query[{ removed = { "avatar" } }],
     Commands,
@@ -171,6 +174,7 @@ app:add_systems(First, {
             carrier:try_remove("avatar/rig")
             carrier:try_remove("avatar/arms")
             carrier:try_remove("avatar/fingers")
+            carrier:try_remove("avatar/ragdoll")
         end
     end
 end):in_set("avatar/removed")

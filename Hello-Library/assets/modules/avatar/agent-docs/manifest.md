@@ -7,7 +7,7 @@ keywords: [body, hands, hold, grip, arms, fingers, ik, two handed, hand pose, av
 
 # avatar
 
-A posable body: the hands a game or a headset asks for, on any client, with or without a headset. An asker writes its own entry in the body's `avatar/hands`. For each hand, the highest-priority entry giving a place puts the hand there through the arm's two-bone IK (`avatar/arms`), and the highest-priority entry giving fingers closes them (`avatar/fingers`), by five curls or by a hand pose. The first entry brings the rig (`avatar/rig`) and the parts, so a body nobody asks for pays for no rig and plays its clips as before. `vr/avatar` is one asker: in VR it places the hands at the controllers at priority 10.
+A posable body: the hands a game or a headset asks for, on any client, with or without a headset. An asker writes its own entry in the body's `avatar/hands`. For each hand, the highest-priority entry giving a place puts the hand there through the arm's two-bone IK (`avatar/arms`), and the highest-priority entry giving fingers closes them (`avatar/fingers`), by five curls or by a hand pose. The first entry brings the rig (`avatar/rig`) and the parts, so a body nobody asks for pays for no rig and plays its clips as before. `vr/avatar` is one asker: in VR it places the hands at the controllers at priority 10. A body can also go limp: an entry in `avatar/ragdoll` (`avatar/ragdoll`'s own manifest) brings the rig the same way, and the ragdoll outranks every hand request.
 
 ## Components
 
@@ -34,12 +34,12 @@ A posable body: the hands a game or a headset asks for, on any client, with or w
 
 | Schedule | Set | Purpose |
 |----------|-----|---------|
-| First (client) | `avatar/attach` | On a changed `avatar/hands`, or an added `avatar` with one, holding any entry: add `avatar/rig = {}` and `avatar/solver` to a body with no rig, and `avatar/arms`, `avatar/fingers` and `lod` to one with none of each |
-| First (client) | `avatar/removed` | When `avatar` is removed from a body that stays: take off `avatar/rig`, `avatar/arms` and `avatar/fingers`. The registry takes `avatar/hands` and `avatar/solver` |
+| First (client) | `avatar/attach` | On a changed `avatar/hands` or `avatar/ragdoll`, or an added `avatar` with one, either holding any entry: add `avatar/rig = {}` and `avatar/solver` to a body with no rig, and `avatar/arms`, `avatar/fingers` and `lod` to one with none of each |
+| First (client) | `avatar/removed` | When `avatar` is removed from a body that stays: take off `avatar/rig`, `avatar/arms`, `avatar/fingers` and `avatar/ragdoll` (whose own system then despawns its physics bodies). The registry takes `avatar/hands` and `avatar/solver` |
 | PostUpdate (client), after Bevy's `AnimationSystems`, before `TransformSystems.Propagate` | `avatar/solve` | Polls. For each body with a ready rig and a model, and no rig being looked for again: another player's body farther than `detail.body` or not seen last frame is not posed; `size` and `floor` from the body's and the model's Transforms and the `Top` node's growth; per hand, the winning place and fingers by priority, then name; the weights faded toward them through `fade`; a new winner blended in from where the hand was |
 | PostUpdate (client) | `avatar/torso` | No system of this mod's: a mod posing the torso the shoulders hang from puts its system in this set, after `avatar/solve` (`vr/avatar/spine`). `avatar/arms` runs after it |
 
-Then the parts pose the body: whatever is in `avatar/torso`, `avatar/arms`, `avatar/fingers`.
+Then the parts pose the body: whatever is in `avatar/torso`, `avatar/arms`, `avatar/fingers`, and last `avatar/ragdoll` on a limp body.
 
 ## Use
 
