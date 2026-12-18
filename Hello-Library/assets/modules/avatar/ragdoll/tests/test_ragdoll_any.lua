@@ -22,6 +22,9 @@
 --       extras with a ball; settled, each of the dog's hind shins is off its axis by less than 2
 --       degrees and within its limits from rest, give or take 0.05
 --   AQ7 the fold from rest about an axis, plain math
+--   AQ9 plain math: a bone long enough with a body below it on its line keeps a body of its own at
+--       any share of the vertices (an upper arm skinned mostly to its twist bones), so the body below
+--       hangs from it; a bone as light and as long with nothing below it gets none
 --   AQ8 the client file reloaded while the dog and the human lie limp: the reload takes the physics
 --       bodies and extra capsules it spawned, and each body gets as many new ones, none doubled; the
 --       plan is not analysed again (the same `ms`), the top bone's place for the fade back is kept,
@@ -298,6 +301,34 @@ step(after(0.2), function(world, commands)
     suite.assert_test("AQ7_the_fold_from_rest",
         math.abs(folds[1] + 0.6) < 1e-4 and math.abs(folds[2] - 0.5) < 1e-4,
         string.format("%.4f (-0.6), %.4f (0.5)", folds[1], folds[2]))
+
+    -- a bone in a straight line up y: `base` and `tip` heavy, `link` between them long but with
+    -- a vertex in three hundred, `tag` off the base as light and as far, with nothing below it
+    local heads = { base = 0, link = 0.5, tip = 1.0, tag = 0.2 }
+    local spec = { { "base", nil, 300, 0.5 }, { "link", 1, 2, 0.5 }, { "tip", 2, 300, 0.5 }, { "tag", 1, 2, 0.3 } }
+    local model = { joints = {}, meshes = { { positions = {}, indices = {}, weights = {}, joints = {}, poses = {} } } }
+    local mesh = model.meshes[1]
+    for k, b in ipairs(spec) do
+        local y = heads[b[1]]
+        model.joints[k] = { name = b[1], parent = b[2] }
+        mesh.joints[k] = k
+        mesh.poses[k] = { x_axis = { x = 1, y = 0, z = 0 }, y_axis = { x = 0, y = 1, z = 0 },
+            z_axis = { x = 0, y = 0, z = 1 }, w_axis = { x = 0, y = -y, z = 0 } }
+        for v = 1, b[3] do
+            local a = v / b[3] * 2 * math.pi
+            mesh.positions[#mesh.positions + 1] = { 0.05 * math.cos(a), y + b[4] * v / b[3], 0.05 * math.sin(a) }
+            mesh.indices[#mesh.indices + 1] = { k - 1, 0, 0, 0 }
+            mesh.weights[#mesh.weights + 1] = { 1, 0, 0, 0 }
+        end
+    end
+    local chosen = Plan.from_mesh(model, { share = 0.01, min_length = 0.08, turn = 0.8, max_bodies = 24, percentile = 0.9 })
+    local by, names = {}, {}
+    for i, b in ipairs(chosen.bodies) do by[b.name], names[#names + 1] = i, b.name end
+    local tip = by.tip and chosen.bodies[by.tip]
+    suite.assert_test("AQ9_a_light_bone_between_bodies_keeps_one",
+        by.link ~= nil and tip ~= nil and tip.up == by.link and by.tag == nil,
+        string.format("bodies %s; the tip hangs from %s", table.concat(names, " "),
+            tostring(tip and tip.up and chosen.bodies[tip.up].name)))
 
     local getup = body(world, "getup")
     commands:entity(getup:id()):entry("avatar/ragdoll"):and_modify(function(r) r.test = nil end)

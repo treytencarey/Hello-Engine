@@ -38,6 +38,8 @@
 -- the far end of its vertices). Otherwise its vertices join the bone above, so fingers lengthen a
 -- forearm. A bone half that long keeps a body too when it turns from the bone above by more than
 -- `tune.turn` (a foot under a shin), as its vertices would lie far off the line of the body above.
+-- A bone long enough that runs on to a bone with a body keeps one whatever its share (an upper arm
+-- whose skin is mostly on its twist bones), so the body above it never reaches past the joint.
 -- Past `tune.max_bodies`, the body carrying fewest vertices joins the one above, again and
 -- again. A bone with no vertex of its own or merged gets none; the bodies below it hang from the body
 -- above it, or are tops.
@@ -316,9 +318,10 @@ local function shape(joints, origin, points, local_of, total, size, tune, source
     end
 
     -- each bone's length, and how far it turns from the bone above (radians)
-    local long, turn = {}, {}
+    local long, turn, ahead = {}, {}, {}
     for j = 1, #joints do
         local c = next_of(j, children[j])
+        ahead[j] = c
         local way
         if c then
             long[j] = length(sub(origin[c], origin[j]))
@@ -331,7 +334,9 @@ local function shape(joints, origin, points, local_of, total, size, tune, source
         turn[j] = from and way and math.acos(math.max(-1, math.min(1, dot(from, way)))) or 0
     end
 
-    -- which bones keep a body, children first, so a merged bone's vertices count toward the one above
+    -- which bones keep a body, children first, so a merged bone's vertices count toward the one above;
+    -- a long bone that runs on to a body keeps one at any share, or the body above would reach past
+    -- the joint between them
     local count, body = {}, {}
     for j = 1, #joints do count[j] = #points[j] end
     for i = #order, 1, -1 do
@@ -342,8 +347,9 @@ local function shape(joints, origin, points, local_of, total, size, tune, source
             body[j] = n > 0 or source == "skeleton"
         elseif source == "skeleton" then
             body[j] = long[j] >= tune.min_length * size and #children[j] > 0
-        elseif n > 0 and n >= tune.share * total and (long[j] >= tune.min_length * size
-            or (long[j] >= tune.min_length * size / 2 and turn[j] > tune.turn)) then
+        elseif n > 0 and ((n >= tune.share * total and (long[j] >= tune.min_length * size
+            or (long[j] >= tune.min_length * size / 2 and turn[j] > tune.turn)))
+            or (long[j] >= tune.min_length * size and ahead[j] and body[ahead[j]])) then
             body[j] = true
         else
             count[p] = count[p] + n
