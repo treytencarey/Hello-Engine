@@ -4,23 +4,26 @@
 -- the bones are after Bevy's propagation and against a copy that asks for nothing.
 --
 --   RD1 limp from standing: within 2 s the hips are below 0.4 m and still, no bone of any body lying
---       on the floor is more than 2 cm under it, and there are eleven bodies on ten impulse joints
---       and a ball over each hand
---   RD2 a body walking at 3 m/s along +Z: over the first 0.1 s limp, its hips go on along +Z faster
---       than 1 m/s, a standing body's less than 0.5 m/s
+--       on the floor is more than 2 cm under it, every body but the top joined by an impulse joint,
+--       and no finger bone has a body: each bone of a hand lies within its forearm's capsules
+--   RD2 a body walking at 3 m/s along +Z: over the first 0.1 s limp, its hips go on along +Z more
+--       than 2 m/s faster than a standing body's, which move less than 1 m/s as it topples
 --   RD3 the copy with no request plays its clip: no bodies, its hips standing
 --   RD4 inside its own fixed capsule, the limp hips fall as a free body's do in its first 0.25 s,
 --       not pushed out, and lie low; the capsule's filters leave out the ragdoll's group while limp
 --   RD5 `solid = false` on a body lying on the floor: within 1 s its hips are more than 1 m below it,
---       its hand balls with no group
+--       its bodies and their extra capsules with no group
 --   RD6 the request removed and the body moved to a spawn point: still off the clip 0.1 s in, every
 --       bone within 1 cm of the clip after the fade, no body left, the capsule's filters whole again
---   RD7 a limp body despawned leaves none of its bodies or hand balls
+--   RD7 a limp body despawned leaves none of its bodies or their extra capsules
 --   RD8 a hand request out of reach (the clavicle leaned) closing the fingers, then the body limp:
 --       the request loses. The right hand stays where the ragdoll's forearm puts it, far from the
 --       request's point, at the clip's rotation, its fingers too; each bone with a body stands at
---       its body, the leaned clavicle held, so the right upper arm stands within 1.2 cm of its body;
---       its hand's box lies round the open hand, its middle as far from wrist as from fingertip
+--       its body, the leaned clavicle held (its tuning gives it no body of its own, so the plan for
+--       this body is not the others'), so the right upper arm stands within 1.2 cm of its body;
+--       the hand inside the forearm's capsule
+--   RD9 a knee bends about the rig's axis alone: lying, each shin's turn from its thigh is about its
+--       hinge, within 2 degrees
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -59,8 +62,10 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         { name = "capsule", ragdoll = limp, extra = { RigidBody3d = "Fixed", Collider3d = CAPSULE } },
         { name = "getup", ragdoll = limp, extra = { RigidBody3d = "Fixed", Collider3d = CAPSULE } },
         { name = "leave", ragdoll = limp },
+        -- its clavicles merged into the chest (no bone turns enough to keep a short body), so the
+        -- clavicle the request leans lies between the chest's body and the upper arm's
         { name = "hands", hands = { item = { right = { p = RIGHT, r = Quat.from_rotation_x(-math.pi / 2),
-            curl = { 1, 1, 1, 1, 1 } } } } },
+            curl = { 1, 1, 1, 1, 1 } } } }, extra = { ["avatar/ragdoll/tune"] = { turn = 4 } } },
         { name = "clip" },
     }
     for k, b in ipairs(bodies) do
@@ -134,13 +139,13 @@ local function off_clip(world, e, copy)
     return worst, name
 end
 
--- The physics bodies linked to the body with this id, by role.
+-- The physics bodies linked to the body with this id, by rig role (by bone where it has none).
 local function ragdoll_of(world, id)
     local out, n = {}, 0
     for _, b in ipairs(world:query({ with = { "avatar/ragdoll/of" }, optional = { "Transform" } })) do
         local of = b:get("avatar/ragdoll/of")
         if of.entity == id then
-            out[of.role] = { id = b:id(), of = of, t = b:get("Transform") }
+            out[of.role or of.bone] = { id = b:id(), of = of, t = b:get("Transform") }
             n = n + 1
         end
     end
@@ -151,15 +156,23 @@ local function joints(world)
     return #world:query({ with = { "avatar/ragdoll/of", "ImpulseJoint3d" } })
 end
 
--- the balls over a limp body's hands: id and groups of each
-local function palms(world, id)
-    local out = {}
-    for _, p in ipairs(world:query({ with = { "avatar/ragdoll/palm" }, optional = { "CollisionGroups3d" } })) do
-        if p:get("avatar/ragdoll/palm").entity == id then
-            out[#out + 1] = { id = p:id(), groups = p:get("CollisionGroups3d") }
-        end
-    end
-    return out
+-- A point's distance from the segment a..b.
+local function from_segment(p, a, b)
+    local ab = Vec3.sub(b, a)
+    local l2 = Vec3.dot(ab, ab)
+    local k = l2 > 1e-12 and math.max(0, math.min(1, Vec3.dot(Vec3.sub(p, a), ab) / l2)) or 0
+    return Vec3.distance(p, Vec3.add(a, Vec3.mul(ab, Vec3.splat(k))))
+end
+
+-- How far `q` turns off `axis` (radians): its swing once its twist about the axis is taken out.
+local function off_axis(q, axis)
+    local along = Vec3.dot({ x = q.x, y = q.y, z = q.z }, axis)
+    local twist = { x = axis.x * along, y = axis.y * along, z = axis.z * along, w = q.w }
+    local l = math.sqrt(twist.x ^ 2 + twist.y ^ 2 + twist.z ^ 2 + twist.w ^ 2)
+    if l < 1e-9 then return math.pi end
+    twist = Quat.normalize(twist)
+    local swing = Quat.mul_quat(q, Quat.inverse(twist))
+    return 2 * math.acos(math.min(1, math.abs(swing.w))), 2 * math.acos(math.min(1, math.abs(twist.w)))
 end
 
 local steps, at, t, mark = {}, 1, 0, 0
@@ -211,7 +224,13 @@ step(function() return early.hands ~= nil and t - early.hands.t0 > 3 end, functi
     local hands = body(world, "hands")
     local hand = bone(world, hands, "RightHand").translation
     local forearm = ragdoll_of(world, hands:id()).RightLowerArm
+    if forearm == nil then
+        suite.assert_test("RD8_a_hand_request_on_a_limp_body_loses", false, "no body on the right forearm")
+        return
+    end
     local tip = Vec3.add(forearm.t.translation, Quat.mul_vec3(forearm.t.rotation, forearm.of.tip))
+    -- the forearm's capsule carries the hand and its fingers
+    local in_forearm = from_segment(hand, forearm.t.translation, tip) - forearm.of.radius
     local ht = hands:get("Transform")
     local asked = Vec3.add(ht.translation, Quat.mul_vec3(ht.rotation, RIGHT))
     -- the bones between bodies (the clavicle the request leaned) are held, so each bone with a body
@@ -224,23 +243,8 @@ step(function() return early.hands ~= nil and t - early.hands.t0 > 3 end, functi
     -- the leaned shoulder above all: let go of, the clip's clavicle moves it about 2 cm off its body
     local shoulder = Vec3.distance(bone(world, hands, "RightUpperArm").translation,
         ragdoll_of(world, hands:id()).RightUpperArm.t.translation)
-    -- the hand keeps the clip's rotation under the forearm, not the request's
-    -- the hand's box laid round the hand as drawn (open, as the clip has it, not closed as the
-    -- request had it): its middle as far from the wrist as from the middle finger's tip
-    local wrist, fingertip = hand, nil
-    for _, b in ipairs(bones(world, hands)) do
-        if string.find(b.name, "RightHandMiddle4") then fingertip = b.world.translation end
-    end
-    local lopsided = math.huge
-    for _, p in ipairs(world:query({ with = { "avatar/ragdoll/palm", "GlobalTransform" } })) do
-        if p:get("avatar/ragdoll/palm").entity == hands:id() and fingertip then
-            local middle = p.GlobalTransform:compute_transform().translation
-            if Vec3.distance(middle, wrist) < 0.15 then
-                lopsided = math.abs(Vec3.distance(middle, wrist) - Vec3.distance(middle, fingertip))
-            end
-        end
-    end
-    -- and the fingers the request closed are back at the clip's
+    -- the hand keeps the clip's rotation under the forearm, not the request's, and the fingers the
+    -- request closed are back at the clip's
     local turned = 0
     for _, b in ipairs(bones(world, hands)) do
         if b.role == "RightHand" or string.find(b.name, "RightHand%u") then
@@ -249,10 +253,11 @@ step(function() return early.hands ~= nil and t - early.hands.t0 > 3 end, functi
         end
     end
     suite.assert_test("RD8_a_hand_request_on_a_limp_body_loses",
-        Vec3.distance(hand, tip) < 0.06 and Vec3.distance(hand, asked) > 0.1 and apart_most < 0.1 and shoulder < 0.012
-            and turned < math.rad(1) and lopsided < 0.04,
-        string.format("the hand %.4f from the forearm's end, %.3f from the request's point, %.2f deg off the clip's; %s %.4f from its body, the right upper arm %.4f; the hand's box %.3f nearer one end",
-            Vec3.distance(hand, tip), Vec3.distance(hand, asked), math.deg(turned), apart_role, apart_most, shoulder, lopsided))
+        in_forearm < 0 and Vec3.distance(hand, asked) > 0.1 and apart_most < 0.1 and shoulder < 0.012
+            and turned < math.rad(1) and ragdoll_of(world, hands:id()).RightShoulder == nil,
+        string.format("the hand %.4f inside the forearm's capsule's skin, %.3f from the request's point, %.2f deg off the clip's; %s %.4f from its body, the right upper arm %.4f; the clavicle's body %s",
+            -in_forearm, Vec3.distance(hand, asked), math.deg(turned), apart_role, apart_most, shoulder,
+            tostring(ragdoll_of(world, hands:id()).RightShoulder ~= nil)))
 end)
 step(after(2), function(world)
     was.limp = bone(world, body(world, "limp"), "Hips").translation
@@ -268,19 +273,77 @@ step(after(0.2), function(world, commands)
             if b.world.translation.y < lowest then lowest, low_name = b.world.translation.y, name .. " " .. b.name end
         end
     end
-    local _, count = ragdoll_of(world, limp:id())
+    local parts, count = ragdoll_of(world, limp:id())
+    -- a joint on every body but each ragdoll's top
+    local joined = 0
+    for _, name in ipairs({ "limp", "walk", "capsule", "getup", "leave", "hands" }) do
+        local _, n = ragdoll_of(world, body(world, name):id())
+        joined = joined + n - 1
+    end
+    local fingered = "-"
+    for _, b in pairs(parts) do
+        if string.find(b.of.bone, "Hand%u") then fingered = b.of.bone end
+    end
+    -- each bone of a hand within its forearm's capsule or one of the capsules more on it
+    local outside, out_name = -math.huge, "-"
+    for _, side in ipairs({ "Left", "Right" }) do
+        local forearm = parts[side .. "LowerArm"]
+        local spans = {}
+        if forearm then
+            local ft = forearm.t
+            spans[1] = { a = ft.translation, b = Vec3.add(ft.translation, Quat.mul_vec3(ft.rotation, forearm.of.tip)), r = forearm.of.radius }
+            for _, p in ipairs(world:query({ with = { "avatar/ragdoll/shape", "GlobalTransform", "ChildOf" } })) do
+                if p:get("ChildOf") == forearm.id then
+                    local g = p.GlobalTransform:compute_transform()
+                    local shape = p:get("avatar/ragdoll/shape")
+                    spans[#spans + 1] = { a = g.translation, b = Vec3.add(g.translation, Quat.mul_vec3(g.rotation, shape.tip)), r = shape.radius }
+                end
+            end
+        end
+        for _, b in ipairs(bones(world, limp)) do
+            if string.find(b.name, side .. "Hand") then
+                local near = math.huge
+                for _, s in ipairs(spans) do near = math.min(near, from_segment(b.world.translation, s.a, s.b) - s.r) end
+                if near > outside then outside, out_name = near, b.name end
+            end
+        end
+    end
     suite.assert_test("RD1_limp_from_standing_the_hips_lie_low_and_still_and_no_bone_is_under_the_floor",
-        hips.y < 0.4 and still < 0.02 and lowest > -0.02 and count == 11 and joints(world) >= 10 * 6
-            and #palms(world, limp:id()) == 2,
-        string.format("hips at %.3f, moved %.4f in 0.2 s, lowest %s at %.3f, %d bodies, %d joints, %d palms",
-            hips.y, still, low_name, lowest, count, joints(world), #palms(world, limp:id())))
+        hips.y < 0.4 and still < 0.02 and lowest > -0.02 and count > 1 and joints(world) == joined
+            and fingered == "-" and outside < 0.015,
+        string.format("hips at %.3f, moved %.4f in 0.2 s, lowest %s at %.3f, %d bodies, %d joints of %d, a finger's body %s; %s %.4f outside its forearm's capsules",
+            hips.y, still, low_name, lowest, count, joints(world), joined, fingered, out_name, outside))
+
+    -- each knee turns about its hinge alone
+    local worst_off, worst_knee, folded = 0, "-", 0
+    local knees = 0
+    for _, name in ipairs({ "limp", "walk", "capsule", "hands" }) do
+        local mine = ragdoll_of(world, body(world, name):id())
+        for _, b in pairs(mine) do
+            if b.of.hinge and (b.of.role == "LeftLowerLeg" or b.of.role == "RightLowerLeg") then
+                local up
+                for _, a in pairs(mine) do
+                    if a.of.bone == b.of.above then up = a end
+                end
+                local q = Quat.mul_quat(Quat.inverse(up.t.rotation), b.t.rotation)
+                local off, fold = off_axis(q, b.of.hinge)
+                knees = knees + 1
+                folded = math.max(folded, fold)
+                if off > worst_off then worst_off, worst_knee = off, name .. " " .. b.of.role end
+            end
+        end
+    end
+    suite.assert_test("RD9_a_knee_bends_about_the_rigs_axis_alone",
+        knees == 8 and worst_off < math.rad(2),
+        string.format("%d knees on hinges, the most off its axis %s %.2f deg, the most folded %.1f deg",
+            knees, worst_knee, math.deg(worst_off), math.deg(folded)))
 
     -- speeds over the first 0.1 s or more, as the frames fell
     local walk, still_one = early.walk, early.limp
     local walked = walk.p1 and (walk.p1.z - walk.p0.z) / (walk.t1 - walk.t0) or -1
     local stood = still_one.p1 and (still_one.p1.z - still_one.p0.z) / (still_one.t1 - still_one.t0) or 1
     suite.assert_test("RD2_a_walking_body_falls_forward",
-        walked > 1 and math.abs(stood) < 0.5,
+        walked - stood > 2 and math.abs(stood) < 1,
         string.format("the hips went %.2f m/s along +Z over %.2f s; a standing body's %.2f m/s", walked,
             walk.t1 and walk.t1 - walk.t0 or -1, stood))
 
@@ -307,7 +370,9 @@ step(after(0.2), function(world, commands)
     commands:entity(limp:id()):entry("avatar/ragdoll"):and_modify(function(r) r.test = { solid = false } end)
     local leave = body(world, "leave")
     for role, b in pairs(ragdoll_of(world, leave:id())) do gone[role] = b.id end
-    for k, p in ipairs(palms(world, leave:id())) do gone["palm" .. k] = p.id end
+    for k, p in ipairs(world:query({ with = { "avatar/ragdoll/shape" } })) do
+        if p:get("avatar/ragdoll/shape").entity == leave:id() then gone["shape" .. k] = p:id() end
+    end
     commands:entity(leave:id()):despawn()
     local getup = body(world, "getup")
     commands:entity(getup:id()):entry("avatar/ragdoll"):and_modify(function(r) r.test = nil end)
@@ -321,8 +386,8 @@ step(after(0.1), function(world)
     end
     local n = 0
     for _ in pairs(gone) do n = n + 1 end
-    suite.assert_test("RD7_a_limp_body_despawned_leaves_none_of_its_bodies", n == 11 + 2 and left == 0,
-        string.format("%d of its %d bodies and palms left", left, n))
+    suite.assert_test("RD7_a_limp_body_despawned_leaves_none_of_its_bodies", n > 1 and left == 0,
+        string.format("%d of its %d bodies left", left, n))
 end)
 step(after(0.6), function(world)
     local getup = body(world, "getup")
@@ -331,19 +396,24 @@ step(after(0.6), function(world)
     local groups = getup:get("CollisionGroups3d")
     suite.assert_test("RD6_removed_the_body_fades_back_to_the_clip_and_leaves_no_body",
         mid > 0.01 and worst < 0.01 and left == 0 and not getup:has("avatar/ragdoll/bodies")
-            and #palms(world, getup:id()) == 0 and groups ~= nil and groups.filters == "ALL",
-        string.format("0.1 s in %.4f off the clip; after the fade %s %.4f off, %d bodies, %d palms, filters %s",
-            mid, name, worst, left, #palms(world, getup:id()), groups and groups.filters or "none"))
+            and groups ~= nil and groups.filters == "ALL",
+        string.format("0.1 s in %.4f off the clip; after the fade %s %.4f off, %d bodies, filters %s",
+            mid, name, worst, left, groups and groups.filters or "none"))
 end)
 step(after(0.25), function(world)
     local limp = body(world, "limp")
     local hips = bone(world, limp, "Hips").translation
     local open = 0
-    for _, p in ipairs(palms(world, limp:id())) do
-        if p.groups == nil or p.groups.memberships ~= "NONE" then open = open + 1 end
+    for _, name in ipairs({ "avatar/ragdoll/of", "avatar/ragdoll/shape" }) do
+        for _, b in ipairs(world:query({ with = { name }, optional = { "CollisionGroups3d" } })) do
+            local groups = b:get("CollisionGroups3d")
+            if b:get(name).entity == limp:id() and (groups == nil or groups.memberships ~= "NONE") then
+                open = open + 1
+            end
+        end
     end
     suite.assert_test("RD5_not_solid_the_body_falls_through_the_floor", hips.y < -1 and open == 0,
-        string.format("hips at %.3f, %d palms still solid", hips.y, open))
+        string.format("hips at %.3f, %d bodies still solid", hips.y, open))
 end)
 
 local done = false
