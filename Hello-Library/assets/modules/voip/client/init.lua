@@ -20,6 +20,10 @@
 -- voip/participant/local = {
 --     local_muted = <this player muted that participant for themself>,
 -- }
+-- voip/volume = {
+--     [<the name of the mod that writes it>] = <0 to 1> | { left = <0 to 1>, right = <0 to 1> },
+-- }
+--     on each remote participant's replica, this client's alone. The entries multiply in each ear.
 -- voip/indicator = {}
 -- voip/control = {
 --     kind = "speaking" | "mute" | "silence" | "mic" | "level" | "mode",
@@ -38,9 +42,11 @@ local Sphere = require("bevy::math::primitives::Sphere")
 local OpusDecoders = require("hello::audio::OpusDecoders")
 local Speakers = require("hello::audio::Speakers")
 local Base64 = require("modules/voip/client/base64.lua")
+local Mix = require("modules/voip/client/mix.lua")
 
 -- Each source's jitter buffer: source -> { blocks = { <960 samples, 16-bit mono PCM at 48 kHz,
--- as a byte string>, ... }, primed, ever_primed }. Held in this VM's Lua memory, not on a
+-- as a byte string>, ... }, primed, ever_primed, gains = { <left>, <right> } }, `gains` the volume
+-- its last block ended at, absent until one plays. Held in this VM's Lua memory, not on a
 -- component: it is audio, rewritten 50 times a second per source, and a reload losing it costs
 -- at most a second of buffered speech, re-primed in 60 ms.
 local sources = {}
@@ -71,7 +77,8 @@ end):in_set("voip/client"):run_if({
 end)
 
 -- The local voice player: its microphone settings, its intent and its push-to-talk key. A remote
--- participant gets its local mute. Bound again when `input` comes back, as bindings go with it.
+-- participant gets its local mute and its volume. Bound again when `input` comes back, as bindings
+-- go with it.
 app:add_systems(First, {
     Query[{
         ["or"] = {
@@ -106,7 +113,10 @@ app:add_systems(First, {
                 end)
             end
         else
-            commands:entity(p:id()):insert_if_new({ ["voip/participant/local"] = { local_muted = false } })
+            commands:entity(p:id()):insert_if_new({
+                ["voip/participant/local"] = { local_muted = false },
+                ["voip/volume"] = {},
+            })
         end
     end
 end):in_set("voip/client")
@@ -131,7 +141,7 @@ app:add_systems(First, {
         end
         local entity = commands:get_entity(p:id())
         if entity then
-            entity:try_remove("voip/mic", "voip/intent", "voip/participant/local")
+            entity:try_remove("voip/mic", "voip/intent", "voip/participant/local", "voip/volume")
             if p:has("input") then
                 entity:entry("input/game"):and_modify(function(game) game.voip = nil end)
             end
@@ -189,6 +199,25 @@ app:add_systems(First, {
     for _, p in ipairs(muted:iter()) do
         if p:get("voip/participant/local").local_muted then
             sources[tostring(p:get("voip/participant").client_id)] = nil
+        end
+    end
+end):in_set("voip/client")
+
+-- A volume written: an entry that is no volume is named in the log, on each change. At 0 in both
+-- ears, what waits of a source that isn't playing goes, as nothing would play it until it is old;
+-- one that is playing goes down to 0 first (Playback).
+app:add_systems(First, {
+    Query[{ changed = { "voip/volume" }, with = { "voip/participant" } }],
+}, function(changed)
+    for _, p in ipairs(changed:iter()) do
+        local source = tostring(p:get("voip/participant").client_id)
+        local left, right, bad = Mix.volume(p:get("voip/volume"))
+        for _, writer in ipairs(bad) do
+            print(string.format("[VOIP] voip/volume[\"%s\"] on participant %s is not a volume: it counts as 1",
+                writer, source))
+        end
+        if left == 0 and right == 0 and sources[source] and not sources[source].primed then
+            sources[source] = nil
         end
     end
 end):in_set("voip/client")
@@ -301,12 +330,15 @@ app:add_systems(Update, {
 end):in_set("voip/client")
 
 -- Receive. Root's Lua messages are copied into every world VM, so only this world net's frames
--- are its own. A frame of this player's own, or from a participant this player muted, is never
--- decoded.
+-- are its own. A frame of this player's own, or from a participant this player muted or whose
+-- volume is 0 in both ears, is never decoded.
 app:add_systems(Update, {
     bevy.MessageReader["core/net/received"],
     Query[{ with = { "core/net", "core/world/net" }, without = { "WorldMirror" } }],
-    Query[{ with = { "voip/participant" }, optional = { "voip/participant/local", "core/net/owner" } }],
+    Query[{
+        with = { "voip/participant" },
+        optional = { "voip/participant/local", "voip/volume", "core/net/owner" },
+    }],
     Query[{ with = { "core/net", "core/net/owns" } }],
     ResMut[OpusDecoders],
 }, function(received, nets, participants, own, decoders)
@@ -330,7 +362,9 @@ app:add_systems(Update, {
         end
         local muted = sender ~= nil and sender:has("voip/participant/local")
             and sender:get("voip/participant/local").local_muted
-        local packet = sender ~= nil and m.from ~= mine and not muted and type(m.data) == "string"
+        local left, right = Mix.volume(sender ~= nil and sender:has("voip/volume") and sender:get("voip/volume") or {})
+        local silent = left == 0 and right == 0
+        local packet = sender ~= nil and m.from ~= mine and not muted and not silent and type(m.data) == "string"
             and Base64.decode(m.data) or nil
         if packet then
             local source = tostring(m.from)
@@ -358,49 +392,42 @@ end):in_set("voip/client"):run_if({ bevy.MessageReader["core/net/received"] }, f
 end)
 
 -- Playback, a per-frame drain as the device plays. While the speaker holds less than 60 ms, one
--- block of every primed source is summed, clamped, resampled to the device's rate when it is not
--- 48 kHz, and written once. A primed source with nothing left has run dry and primes again.
--- Silence is never written: the device underruns. A speaker with no device plays nothing, so its
--- queue fills to 60 ms and stays.
+-- block of every primed source is mixed (`client/mix.lua`) and written once. A source's volume goes
+-- from where its last block ended to what it is now over the block, so a change makes no click; at 0
+-- in both ears it plays one block down to 0 and its buffer goes. A primed source with nothing left
+-- has run dry: it primes again, and starts at its volume then. Silence is never written: the device
+-- underruns. A speaker with no device plays nothing, so its queue fills to 60 ms and stays.
 app:add_systems(Update, {
     Option[ResMut[Speakers]],
-}, function(speakers)
+    Query[{ with = { "voip/participant" }, optional = { "voip/volume" } }],
+}, function(speakers, participants)
     local speaker = speakers and speakers:get_mut("voip/speaker")
     local status = speaker and speaker:status()
     local rate = status and status.sample_rate > 0 and status.sample_rate or 48000
-    local format = "<" .. string.rep("i2", 960)
+    local volumes = {}
+    for _, p in ipairs(participants:iter()) do
+        local left, right = Mix.volume(p:has("voip/volume") and p:get("voip/volume") or {})
+        volumes[tostring(p:get("voip/participant").client_id)] = { left, right }
+    end
     while status and status.state ~= "opening" and speaker:queued() < rate * 0.06 do
-        local mixed = nil
-        for _, buffer in pairs(sources) do
-            if buffer.primed and #buffer.blocks == 0 then
-                buffer.primed = false
-            elseif buffer.primed then
-                local block = { string.unpack(format, table.remove(buffer.blocks, 1)) }
-                if mixed == nil then
-                    mixed = block
-                else
-                    for i = 1, 960 do mixed[i] = mixed[i] + block[i] end
-                end
+        local parts = {}
+        for source, buffer in pairs(sources) do
+            -- None for a participant who went this frame: their source goes in the next `First`.
+            local to = volumes[source]
+            local silent = to ~= nil and to[1] == 0 and to[2] == 0
+            if buffer.primed and silent and (buffer.gains == nil or #buffer.blocks == 0) then
+                sources[source] = nil
+            elseif buffer.primed and #buffer.blocks == 0 then
+                buffer.primed, buffer.gains = false, nil
+            elseif buffer.primed and to ~= nil then
+                parts[#parts + 1] = { pcm = table.remove(buffer.blocks, 1), from = buffer.gains or to, to = to }
+                buffer.gains = to
+                if silent then sources[source] = nil end
             end
         end
-        if mixed == nil then break end
-        for i = 1, 960 do
-            local v = mixed[i]
-            if v > 32767 then mixed[i] = 32767 elseif v < -32768 then mixed[i] = -32768 end
-        end
-        if rate == 48000 then
-            speaker:write(string.pack(format, table.unpack(mixed, 1, 960)))
-        else
-            local count = math.floor(960 * rate / 48000)
-            local step, out = 48000 / rate, {}
-            for j = 0, count - 1 do
-                local x = j * step
-                local i = math.floor(x)
-                local a, b = mixed[i + 1], mixed[math.min(i + 2, 960)]
-                out[j + 1] = math.floor(a + (b - a) * (x - i) + 0.5)
-            end
-            speaker:write(string.pack("<" .. string.rep("i2", count), table.unpack(out, 1, count)))
-        end
+        if #parts == 0 then break end
+        -- An engine whose speaker takes one channel has no `takes`.
+        speaker:write(Mix.block(parts, status.takes or 1, rate))
     end
 end):in_set("voip/client"):run_if(function()
     for _, buffer in pairs(sources) do
@@ -409,8 +436,8 @@ end):in_set("voip/client"):run_if(function()
     return false
 end)
 
--- The speaker: open while this player listens, removed when no one here does, with every
--- source's buffer. With no `Speakers` (no output), the player only speaks.
+-- The speaker, in stereo where the engine has it: open while this player listens, removed when no
+-- one here does, with every source's buffer. With no `Speakers` (no output), the player only speaks.
 app:add_systems(Update, {
     Query[{ with = { "voip/intent" } }],
     Option[ResMut[Speakers]],
@@ -420,7 +447,7 @@ app:add_systems(Update, {
         if p:get("voip/intent").listen then listen = true end
     end
     if speakers and listen and not speakers:contains_key("voip/speaker") then
-        speakers:open("voip/speaker", { rate = 48000 })
+        speakers:open("voip/speaker", { rate = 48000, channels = 2 })
     elseif speakers and not listen and speakers:contains_key("voip/speaker") then
         speakers:remove("voip/speaker")
         for source in pairs(sources) do sources[source] = nil end

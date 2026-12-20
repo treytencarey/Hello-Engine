@@ -25,7 +25,23 @@
 -- C10 the speaking sphere comes and goes with `speaking`
 -- C11 this player no longer a participant: its settings, intent and key go, and the speaker
 --
--- The speaker: the suite opens `voip/speaker` itself, on a device that does not exist, before
+-- `voip/volume`, on a remote participant's replica:
+-- C16 a remote participant gets an empty one, one already written is kept, this player gets none,
+--     and it goes with the participant
+-- C17 at 0 in both ears no decoder opens and nothing is written
+-- C18 back above 0, in one ear alone, a source waits for 3 blocks and plays, from its first sample
+--     at its volume
+-- C19 going to 0, a playing source writes one block more, down to 0, and no further
+-- C20 a change goes over one block from the last block's volume, in each ear; after running dry a
+--     source starts at its volume
+-- C21 at 0, what waited of a source not playing yet never plays, primed or not
+-- C22 muted here at volume 1 is silent
+-- C23 an entry removed plays again; one that is no volume counts as 1 and is named in the log once
+-- C24 a hot reload keeps the volumes: the one at 0 stays silent, and plays once its entry goes
+-- C25 the speaker this half opens is stereo where the engine has it
+--
+-- What is written is recorded from the mixer's calls to `client/mix.lua`, whose samples
+-- tests/test_mix.lua reads. The speaker: the suite opens `voip/speaker` itself, on a device that does not exist, before
 -- the client half would. With no device nothing plays it, so what the mixer writes stays in its
 -- queue: `queued()` counts every sample written, and the suite empties it (`clear()`), as a
 -- device would, between cases. That holds with no output device, as in CI.
@@ -36,10 +52,40 @@ local OpusDecoders = require("hello::audio::OpusDecoders")
 local Speakers = require("hello::audio::Speakers")
 local OpusEncoders = require("hello::audio::OpusEncoders")
 local Net = require("modules/core/net/shared/net.lua")
+local Mix = require("modules/voip/client/mix.lua")
 local helpers = require("modules/core/test_helpers.lua")
 
 local suite = helpers.create_suite("VoipClientSuite")
 local T = suite.assert_test
+
+local CLIENT_HALF = "assets/modules/voip/client/init.lua"
+
+-- The blocks the mixer asks for: "<from left>/<from right>><to left>/<to right>" of each source.
+local mixes, mix_takes = {}, nil
+local real_block = Mix.block
+Mix.block = function(parts, takes, rate)
+    local said = {}
+    for _, p in ipairs(parts) do
+        said[#said + 1] = string.format("%g/%g>%g/%g", p.from[1], p.from[2], p.to[1], p.to[2])
+    end
+    mixes[#mixes + 1], mix_takes = table.concat(said, "+"), takes
+    return real_block(parts, takes, rate)
+end
+
+-- What the mod logs: it runs in this VM.
+local logged = {}
+local real_print = print
+print = function(...)
+    logged[#logged + 1] = tostring((...))
+    real_print(...)
+end
+
+local reloads = 0
+app:add_systems(Update, { bevy.MessageReader["core/hot_reload/file_changed"] }, function(changed)
+    for _, event in ipairs(changed:read()) do
+        if tostring(event.path):find("voip/client/init.lua", 1, true) then reloads = reloads + 1 end
+    end
+end):in_set("zz/voip_client_reloads")
 
 -- Root's encoder, as vault/microphone/base64.lua has it.
 local ROOT_ENCODER = [=[
@@ -82,7 +128,9 @@ app:add_systems(Startup, { ResMut[OpusEncoders], ResMut[Speakers], Commands }, f
         ["core/net/sync"] = false,
     }):id()
     carrier = commands:spawn({ voip = {}, ["core/net/sync"] = false }):id()
-    speakers:open("voip/speaker", { device = "zz no device by this name", rate = 48000 })
+    speakers:open("voip/speaker", { device = "zz no device by this name", rate = 48000, channels = 2 })
+    -- What this engine's speakers take when asked for two channels.
+    speakers:open("zz/stereo", { device = "zz no device by this name", rate = 48000, channels = 2 })
     local encode = load(ROOT_ENCODER)().encode
     encoders:open("zz/voip_client", 48000, "Mono", "Voip")
     local encoder = encoders:get_mut("zz/voip_client")
@@ -120,7 +168,7 @@ app:add_systems(First, { bevy.MessageWriter["input/synthetic_key"] }, function(s
 end):in_set("zz/voip_client_keys")
 
 -- The suite as the device: `empty` clears the speaker's queue, `fill` writes that many samples of
--- its own; `queued` is what the mixer has written since.
+-- its own for each ear; `queued` is what the mixer has written since.
 local sent = {}
 local probe = {}
 local device = { empty = false, fill = 0 }
@@ -132,16 +180,18 @@ app:add_systems(Last, {
     for _, s in ipairs(sends:read()) do
         if s.msg_type == "voip/frame" then sent[#sent + 1] = s.data end
     end
-    for _, id in ipairs({ "1", "7", "8", "9", "10" }) do
+    for _, id in ipairs({ "1", "7", "8", "9", "10", "11" }) do
         probe[id] = decoders:contains_key(id)
     end
     local speaker = speakers:get_mut("voip/speaker")
     probe.speaker = speaker ~= nil
     if speaker and device.empty then speaker:clear() end
-    if speaker and device.fill > 0 then speaker:write(string.rep("\0", device.fill * 2)) end
+    if speaker and device.fill > 0 then speaker:write(string.rep("\0", device.fill * 2 * (speaker:status().takes or 1))) end
     device.empty, device.fill = false, 0
     probe.queued = speaker and speaker:queued()
     probe.state = speaker and speaker:status().state
+    probe.takes = speaker and speaker:status().takes
+    probe.engine_takes = speakers:get_mut("zz/stereo"):status().takes
 end):in_set("zz/voip_client_probe")
 
 local me
@@ -177,6 +227,15 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         for k, v in pairs(fields or {}) do value[k] = v end
         return value
     end
+
+    -- Participant 11, whose volume the suite writes: its entries, and frames of its.
+    local function volume(entries)
+        commands:entity(remote[11]):insert({ ["voip/volume"] = entries })
+    end
+    local function frames(count)
+        for _ = 1, count do arrive(11) end
+    end
+    local function mixed() return table.concat(mixes, " ") end
 
     if phase == "spawn" then
         if clock < 0.2 then return end
@@ -442,6 +501,241 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         if sphere() ~= nil and clock < 3 then return end
         T("C10_the_speaking_sphere_follows_speaking", seen.sphere == true and sphere() == nil,
             string.format("shown on the speaker=%s gone=%s", tostring(seen.sphere), tostring(sphere() == nil)))
+        -- A volume written before the participant arrives.
+        remote[11] = commands:spawn({
+            ["voip/volume"] = { zz = 0 },
+            ["core/net/owner"] = commands:spawn({ ["zz/voip_client/connection"] = {}, ["core/net/sync"] = false }):id(),
+            ["core/net/sync"] = false,
+        }):id()
+        commands:entity(remote[11]):insert({ ["voip/participant"] = participant(11) })
+        step("volume")
+
+    elseif phase == "volume" then
+        if get(world, remote[11], "voip/participant/local") == nil and clock < 3 then return end
+        if clock < 0.2 then return end
+        local empty, kept = get(world, remote[10], "voip/volume"), get(world, remote[11], "voip/volume")
+        T("C16_a_remote_participant_gets_an_empty_volume_and_one_written_first_is_kept",
+            empty ~= nil and next(empty) == nil and kept ~= nil and kept.zz == 0
+                and get(world, me, "voip/volume") == nil and get(world, remote[7], "voip/volume") == nil,
+            string.format("10 empty=%s 11 zz=%s own=%s 7 (gone)=%s", tostring(empty and next(empty) == nil),
+                tostring(kept and kept.zz), tostring(get(world, me, "voip/volume") ~= nil),
+                tostring(get(world, remote[7], "voip/volume") ~= nil)))
+        device.empty = true
+        frames(4)
+        step("at 0")
+
+    elseif phase == "at 0" then
+        if clock < 0.4 then return end
+        T("C17_at_0_no_decoder_opens_and_nothing_is_written", not probe["11"] and probe.queued == 0,
+            string.format("decoder 11=%s written=%s", tostring(probe["11"]), tostring(probe.queued)))
+        mixes = {}
+        volume({ zz = 0.3 })
+        frames(2)
+        step("above 0")
+
+    elseif phase == "above 0" then
+        if clock < 0.4 then return end
+        seen.two_back = probe.queued
+        -- One ear at 0 is not silence: the two that wait stay.
+        volume({ zz = 0.3, side = { left = 0, right = 1 } })
+        step("one ear")
+
+    elseif phase == "one ear" then
+        if clock < 0.2 then return end
+        frames(1)
+        step("plays again")
+
+    elseif phase == "plays again" then
+        if (probe.queued or 0) < 2880 and clock < 3 then return end
+        T("C18_back_above_0_it_primes_and_plays_from_its_volume",
+            seen.two_back == 0 and probe.queued == 2880 and mixed() == "0/0.3>0/0.3 0/0.3>0/0.3 0/0.3>0/0.3"
+                and mix_takes == (probe.engine_takes or 1),
+            string.format("after 2=%s after 3=%s blocks=[%s] takes=%s", tostring(seen.two_back), tostring(probe.queued),
+                mixed(), tostring(mix_takes)))
+        -- The speaker is full: these wait, until the suite empties it.
+        frames(5)
+        step("to 0")
+
+    elseif phase == "to 0" then
+        if clock < 0.2 then return end
+        if not seen.faded then
+            seen.faded = true
+            mixes = {}
+            volume({ zz = 0 })
+            clock = 0
+            return
+        end
+        device.empty = not seen.emptied
+        seen.emptied = true
+        if clock < 0.6 then return end
+        T("C19_going_to_0_writes_one_block_down_and_no_more", probe.queued == 960 and mixed() == "0/0.3>0/0",
+            string.format("written=%s blocks=[%s]", tostring(probe.queued), mixed()))
+        volume({ zz = 0.8 })
+        device.empty = true
+        frames(3)
+        step("a side")
+
+    elseif phase == "a side" then
+        if (probe.queued or 0) < 2880 and clock < 3 then return end
+        if not seen.sided then
+            seen.sided = true
+            mixes = {}
+            volume({ zz = 0.5, side = { left = 1, right = 0 } })
+            frames(5)
+            clock = 0
+            return
+        end
+        if clock < 0.2 then return end
+        seen.drains = (seen.drains or 0) + 1
+        device.empty = true
+        step("a side, drained")
+
+    elseif phase == "a side, drained" then
+        if clock < 0.3 then return end
+        if seen.drains < 2 then
+            seen.drains = 2
+            device.empty = true
+            clock = 0
+            return
+        end
+        seen.change = mixed()
+        mixes = {}
+        volume({ zz = 0.1 })
+        device.empty = true
+        frames(2)
+        step("after dry")
+
+    elseif phase == "after dry" then
+        if #mixes < 2 and clock < 3 then return end
+        local steady = " 0.5/0>0.5/0"
+        T("C20_a_change_goes_over_one_block_in_each_ear_and_a_dry_source_starts_at_its_volume",
+            seen.change == "0.8/0.8>0.5/0" .. steady:rep(4) and mixed() == "0.1/0.1>0.1/0.1 0.1/0.1>0.1/0.1",
+            string.format("change=[%s] after running dry=[%s]", seen.change, mixed()))
+        volume({ zz = 0 })
+        device.empty = true
+        step("stale")
+
+    elseif phase == "stale" then
+        -- Silent first, so the source is gone; then two blocks wait, at volume 1.
+        if clock < 0.3 then return end
+        mixes = {}
+        volume({})
+        frames(2)
+        step("stale, waiting")
+
+    elseif phase == "stale, waiting" then
+        if clock < 0.3 then return end
+        volume({ zz = 0 })
+        step("stale, at 0")
+
+    elseif phase == "stale, at 0" then
+        if clock < 0.3 then return end
+        volume({})
+        frames(1)
+        step("stale, back")
+
+    elseif phase == "stale, back" then
+        if clock < 0.4 then return end
+        seen.unprimed = #mixes
+        -- Two more make three, and the speaker is full: primed, and nothing of it played yet.
+        device.empty, device.fill = true, 3000
+        step("stale, full")
+
+    elseif phase == "stale, full" then
+        if clock < 0.2 then return end
+        frames(2)
+        step("stale, primed")
+
+    elseif phase == "stale, primed" then
+        if clock < 0.3 then return end
+        volume({ zz = 0 })
+        step("stale, primed at 0")
+
+    elseif phase == "stale, primed at 0" then
+        if clock < 0.2 then return end
+        device.empty = not seen.stale_emptied
+        seen.stale_emptied = true
+        if clock < 0.6 then return end
+        T("C21_at_0_what_waited_never_plays", seen.unprimed == 0 and #mixes == 0 and probe.queued == 0,
+            string.format("unprimed=%d primed=%d written=%s", seen.unprimed, #mixes, tostring(probe.queued)))
+        volume({ zz = 1 })
+        commands:entity(remote[11]):insert({ ["voip/participant/local"] = { local_muted = true } })
+        step("muted at 1")
+
+    elseif phase == "muted at 1" then
+        if clock < 0.2 then return end
+        if not seen.muted_sent then
+            seen.muted_sent = true
+            frames(4)
+            clock = 0
+            return
+        end
+        if clock < 0.4 then return end
+        T("C22_muted_here_at_volume_1_is_silent", probe.queued == 0, "written: " .. tostring(probe.queued))
+        commands:entity(remote[11]):insert({ ["voip/participant/local"] = { local_muted = false } })
+        volume({ zz = 0 })
+        step("entry goes")
+
+    elseif phase == "entry goes" then
+        if clock < 0.2 then return end
+        commands:entity(remote[11]):entry("voip/volume"):and_modify(function(v) v.zz = nil end)
+        frames(3)
+        step("entry gone")
+
+    elseif phase == "entry gone" then
+        if (probe.queued or 0) < 2880 and clock < 3 then return end
+        seen.removed = probe.queued
+        logged, mixes = {}, {}
+        volume({ zz_text = "loud" })
+        step("no volume")
+
+    elseif phase == "no volume" then
+        if clock < 0.2 then return end
+        if not seen.bad_sent then
+            seen.bad_sent = true
+            device.empty = true
+            clock = 0
+            return
+        end
+        if not seen.bad_frames then
+            seen.bad_frames = true
+            frames(3)
+            return
+        end
+        if #mixes < 3 and clock < 3 then return end
+        local named = 0
+        for _, line in ipairs(logged) do
+            if line:find("zz_text", 1, true) then named = named + 1 end
+        end
+        T("C23_an_entry_removed_plays_again_and_one_that_is_no_volume_counts_as_1_and_is_named_once",
+            seen.removed == 2880 and mixes[1] == "1/1>1/1" and named == 1,
+            string.format("written once removed=%s blocks=[%s] named=%d", tostring(seen.removed), mixed(), named))
+        volume({ zz = 0 })
+        seen.reloads = reloads
+        write_file_bytes(CLIENT_HALF, read_file_bytes(CLIENT_HALF))
+        step("reloading")
+
+    elseif phase == "reloading" then
+        if (reloads == seen.reloads or clock < 1) and clock < 10 then return end
+        device.empty = true
+        frames(4)
+        step("reloaded")
+
+    elseif phase == "reloaded" then
+        if clock < 0.4 then return end
+        local kept, empty = get(world, remote[11], "voip/volume"), get(world, remote[10], "voip/volume")
+        seen.kept = kept ~= nil and kept.zz == 0 and empty ~= nil and next(empty) == nil
+        seen.after_reload = probe.queued
+        commands:entity(remote[11]):entry("voip/volume"):and_modify(function(v) v.zz = nil end)
+        frames(3)
+        step("reloaded, entry gone")
+
+    elseif phase == "reloaded, entry gone" then
+        if (probe.queued or 0) < 2880 and clock < 3 then return end
+        T("C24_a_hot_reload_keeps_the_volumes",
+            reloads > seen.reloads and seen.kept and seen.after_reload == 0 and probe.queued == 2880,
+            string.format("reloads=%d kept=%s written at 0=%s without the entry=%s", reloads - seen.reloads,
+                tostring(seen.kept), tostring(seen.after_reload), tostring(probe.queued)))
         commands:entity(me):remove("voip/participant")
         step("left")
 
@@ -453,6 +747,15 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
             intent == nil and game == nil and get(world, me, "voip/mic") == nil and not probe.speaker,
             string.format("intent=%s key=%s mic=%s speaker=%s", tostring(intent ~= nil), tostring(game ~= nil),
                 tostring(get(world, me, "voip/mic") ~= nil), tostring(probe.speaker)))
+        commands:entity(me):insert({ ["voip/participant"] = participant(1) })
+        step("back")
+
+    elseif phase == "back" then
+        -- Opened by the client half, on the default device; nothing is written to it.
+        if not probe.speaker and clock < 3 then return end
+        T("C25_the_speaker_is_stereo_where_the_engine_has_it", probe.speaker and probe.takes == probe.engine_takes,
+            string.format("opened=%s takes=%s this engine takes=%s", tostring(probe.speaker), tostring(probe.takes),
+                tostring(probe.engine_takes)))
         finish()
     end
 

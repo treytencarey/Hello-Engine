@@ -10,6 +10,10 @@
 --     speaking = <a frame of theirs was relayed in the last 300 ms>,
 --     silenced = <their connection carries voip/silenced>,
 -- }
+-- voip/listeners = {
+--     [<the name of the mod that writes it>] = { <the player entities it sends this voice to>, ... },
+-- }
+--     on the server only. The lists add up; with no entry, everyone here is sent it.
 -- voip/silence = {
 --     [<a participant's client id, as a string>] = <true to silence them, false to unsilence>,
 -- }
@@ -23,6 +27,17 @@
 
 local Time = require("bevy::time::Time")
 local bevy = require("bevy::prelude")
+
+-- Whether an entry of `voip/listeners` is a list of entities.
+local function is_list(entry)
+    if type(entry) ~= "table" then return false end
+    local count = 0
+    for _, player in pairs(entry) do
+        if type(player) ~= "userdata" then return false end
+        count = count + 1
+    end
+    return count == #entry
+end
 
 -- The world net's channel, on its Unreliable lane. The client half declares it on its side too:
 -- a name one side has not declared is dropped there.
@@ -157,14 +172,30 @@ app:add_systems(Update, {
     Commands,
 }, function(left, commands)
     for _, p in ipairs(left:iter()) do
-        commands:entity(p:id()):try_remove("voip/participant")
+        commands:entity(p:id()):try_remove("voip/participant", "voip/listeners")
+    end
+end):in_set("voip/server")
+
+-- An entry of `voip/listeners` that is no list of players adds nobody: a mistake never sends a
+-- voice further than its writer asked. It is named in the log on each change.
+app:add_systems(Update, {
+    Query[{ changed = { "voip/listeners" }, without = { "WorldMirror", "core/net/peer/mirror" } }],
+}, function(speakers)
+    for _, p in ipairs(speakers:iter()) do
+        for writer, entry in pairs(p:get("voip/listeners")) do
+            if not is_list(entry) then
+                print(string.format("[VOIP] voip/listeners[\"%s\"] on %s is not a list of players: it adds nobody",
+                    tostring(writer), tostring(p:id())))
+            end
+        end
     end
 end):in_set("voip/server")
 
 -- The relay. A frame is forwarded only from a participant here who is not an observer and not
 -- silenced, when it is well formed, at most 2,048 bytes, and among its sender's first 4 of this
--- run; it goes to every other participant here who is not an observer, with `from` the sender's
--- client id as core stamped it, never one the sender wrote. Each sender's connection is stamped
+-- run; it goes to every other participant here who is not an observer, only those on one of the
+-- sender's `voip/listeners` lists while it has any, with `from` the sender's client id as core
+-- stamped it, never one the sender wrote. Each sender's connection is stamped
 -- `voip/heard` at most every 100 ms.
 app:add_systems(Update, {
     Res[Time],
@@ -175,7 +206,11 @@ app:add_systems(Update, {
         without = { "core/net", "WorldMirror" },
         optional = { "core/net/owns", "voip/silenced", Mut["voip/heard"] },
     }],
-    Query[{ with = { "voip/participant" }, without = { "WorldMirror", "core/net/peer/mirror" } }],
+    Query[{
+        with = { "voip/participant" },
+        without = { "WorldMirror", "core/net/peer/mirror" },
+        optional = { "voip/listeners" },
+    }],
     bevy.MessageWriter["core/net/send_to_client"],
     Commands,
 }, function(time, received, nets, connections, participants, to_client, commands)
@@ -192,8 +227,14 @@ app:add_systems(Update, {
     for _, c in ipairs(#frames > 0 and connections:iter_mut() or {}) do
         if c:get("ChildOf") == net:id() then
             local connection = c:get("core/net/connection")
-            local here = participants:iter_many(c:get("core/net/owns") or {})[1] ~= nil
-            senders[tostring(connection.client_id)] = { row = c, here = here, observer = connection.observer == true }
+            local participant = participants:iter_many(c:get("core/net/owns") or {})[1]
+            local here = participant ~= nil
+            senders[tostring(connection.client_id)] = {
+                row = c,
+                here = here,
+                observer = connection.observer == true,
+                lists = here and participant:has("voip/listeners") and participant:get("voip/listeners") or {},
+            }
             if here and connection.observer ~= true then listeners[#listeners + 1] = connection.client_id end
         end
     end
@@ -207,8 +248,19 @@ app:add_systems(Update, {
             and type(data) == "string" and #data > 0 and #data <= 2048 and not data:find("[^%w%+/=]")
             and (forwarded[key] or 0) < 4 then
             forwarded[key] = (forwarded[key] or 0) + 1
+            -- The client ids on any list; nil with no entry, which is everyone.
+            local listed = sender.listed
+            if listed == nil and next(sender.lists) ~= nil then
+                listed = {}
+                for _, entry in pairs(sender.lists) do
+                    for _, p in ipairs(is_list(entry) and participants:iter_many(entry) or {}) do
+                        listed[tostring(p:get("voip/participant").client_id)] = true
+                    end
+                end
+                sender.listed = listed
+            end
             for _, client_id in ipairs(listeners) do
-                if client_id ~= m.client_id then
+                if client_id ~= m.client_id and (listed == nil or listed[tostring(client_id)]) then
                     to_client:write({
                         client_id = client_id,
                         net = name,

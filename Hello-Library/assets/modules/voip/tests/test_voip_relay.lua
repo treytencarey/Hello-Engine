@@ -17,6 +17,18 @@
 -- R7  a sender's 6 frames in one run: 4 go
 -- R8  a frame on another net's name or another channel goes nowhere
 -- R9  an observer is sent nothing, whoever speaks
+--
+-- `voip/listeners`, on the speaker's player:
+-- R10 one of three listed: only that one is sent the voice
+-- R11 two writers' lists add up, and a player on both is sent each frame once
+-- R12 an empty list: nobody is sent it, and the speaker is still shown speaking
+-- R13 no entries, then no component: everyone
+-- R14 an entry that is no list of players (true, client ids, a map) adds nobody and is named in the
+--     log; another writer's list still counts
+-- R15 an observer on a list is sent nothing
+-- R16 a silenced speaker with a list: nobody
+-- R17 a listed player who is no participant any more is skipped, and their own `voip/listeners` goes
+-- R18 a hot reload of the server half keeps the lists
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local bevy = require("bevy::prelude")
@@ -29,8 +41,25 @@ local PORT = 15863
 local FORGED = 777777
 local REAL = "UjFyZWFsZnJhbWU="
 
+local SERVER_HALF = "assets/modules/voip/server/init.lua"
+
 local DEFAULTS = { go = false, stop = false, sent = 0 }
 local ts = helpers.shared_state("VoipRelayState", DEFAULTS)
+
+-- What the mod logs, which the suite reads: the mod runs in this VM.
+local logged = {}
+local real_print = print
+print = function(...)
+    logged[#logged + 1] = tostring((...))
+    real_print(...)
+end
+
+local reloads = 0
+app:add_systems(Update, { bevy.MessageReader["core/hot_reload/file_changed"] }, function(changed)
+    for _, event in ipairs(changed:read()) do
+        if tostring(event.path):find("voip/server/init.lua", 1, true) then reloads = reloads + 1 end
+    end
+end):in_set("zz/voip_relay_reloads")
 
 -- The real client: an isolated VM joining this VM's world net.
 helpers.make_fixture("modules/test_fixtures/gen_voip_relay_client.lua", [=[
@@ -67,7 +96,7 @@ helpers.spawn_vm("modules/test_fixtures/gen_voip_relay_client.lua",
     { DEFAULTS = DEFAULTS, PORT = PORT, REAL = REAL, FORGED = FORGED }, { headless = true })
 
 local net
-local c = {}
+local c, player = {}, {}
 
 app:add_systems(Startup, { Commands }, function(commands)
     net = commands:spawn({
@@ -82,7 +111,9 @@ app:add_systems(Startup, { Commands }, function(commands)
             ChildOf = net,
         }):id()
         if id ~= 5 then
-            commands:spawn({ player = { client_id = id }, ["core/net/owner"] = c[id], ["core/net/sync"] = false })
+            player[id] = commands:spawn({
+                player = { client_id = id }, ["core/net/owner"] = c[id], ["core/net/sync"] = false,
+            }):id()
         end
     end
     commands:entity(c[4]):insert({ ["voip/silenced"] = {} })
@@ -148,6 +179,22 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         suite.finish("VOIP_RELAY")
     end
 
+    local function listen(id, lists)
+        commands:entity(player[id]):insert({ ["voip/listeners"] = lists })
+    end
+    -- A frame of `id`'s, and one of 6's in the same run of the relay: 6 has no list, so its frame
+    -- forwarded says this one was handled, whoever it went to.
+    local function send(id, data)
+        frame(id, data)
+        frame(6, data .. "after")
+    end
+    local function handled(data) return to(data .. "after") ~= "" end
+    local function everyone()
+        local ids = { tostring(seen.real), "4", "6" }
+        table.sort(ids)
+        return table.concat(ids, ",")
+    end
+
     if phase == "start" then
         local conn = real_connection(world)
         if conn == nil and clock < 15 then return end
@@ -162,7 +209,9 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
             return
         end
         seen.real = conn:get("core/net/connection").client_id
-        commands:spawn({ player = { client_id = seen.real }, ["core/net/owner"] = conn:id(), ["core/net/sync"] = false })
+        player.real = commands:spawn({
+            player = { client_id = seen.real }, ["core/net/owner"] = conn:id(), ["core/net/sync"] = false,
+        }):id()
         step("real")
 
     elseif phase == "real" then
@@ -223,6 +272,127 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
         T("R8_another_nets_name_or_another_channel_goes_nowhere", to("UjhuZXQ=") == "" and to("UjhjaGFubmVs") == "",
             string.format("other net=[%s] other channel=[%s]", to("UjhuZXQ="), to("UjhjaGFubmVs")))
         T("R9_an_observer_is_sent_nothing", observer_got == 0, "observer was sent " .. observer_got)
+        step("quiet")
+
+    elseif phase == "quiet" then
+        -- Nobody is speaking any more, so R12 sees a new stamp.
+        if world:get_entity(player[2]):get("voip/participant").speaking and clock < 3 then return end
+        listen(2, { a = {} })
+        send(2, "R12")
+        step("nobody")
+
+    elseif phase == "nobody" then
+        if not handled("R12") and clock < 5 then return end
+        local speaking = world:get_entity(player[2]):get("voip/participant").speaking
+        if not speaking and clock < 2 then return end
+        T("R12_an_empty_list_is_nobody_and_the_speaker_is_still_shown", handled("R12") and to("R12") == "" and speaking,
+            string.format("to=[%s] speaking=%s", to("R12"), tostring(speaking)))
+        listen(2, { a = { player[6] } })
+        send(2, "R10")
+        step("one")
+
+    elseif phase == "one" then
+        if not handled("R10") and clock < 5 then return end
+        T("R10_only_the_listed_one_is_sent_it", handled("R10") and to("R10") == "6", to("R10"))
+        listen(2, { a = { player[6], player[4] }, b = { player.real, player[6] } })
+        send(2, "R11")
+        step("two writers")
+
+    elseif phase == "two writers" then
+        if not handled("R11") and clock < 5 then return end
+        T("R11_two_lists_add_up_once_each", handled("R11") and to("R11") == everyone(), to("R11"))
+        listen(2, {})
+        send(2, "R13none")
+        step("no entries")
+
+    elseif phase == "no entries" then
+        if not handled("R13none") and clock < 5 then return end
+        commands:entity(player[2]):remove("voip/listeners")
+        send(2, "R13gone")
+        step("no component")
+
+    elseif phase == "no component" then
+        if not handled("R13gone") and clock < 5 then return end
+        T("R13_no_entries_or_no_component_is_everyone", to("R13none") == everyone() and to("R13gone") == everyone(),
+            string.format("no entries=[%s] no component=[%s]", to("R13none"), to("R13gone")))
+        logged = {}
+        listen(2, { zz_flag = true, zz_ids = { 6 }, zz_map = { friend = player[6] } })
+        send(2, "R14bad")
+        step("bad entries")
+
+    elseif phase == "bad entries" then
+        if not handled("R14bad") and clock < 5 then return end
+        if clock < 0.2 then return end
+        local text = table.concat(logged, "\n")
+        seen.named = text:find("zz_flag", 1, true) and text:find("zz_ids", 1, true) and text:find("zz_map", 1, true)
+        listen(2, { zz_flag = true, good = { player[4] } })
+        send(2, "R14good")
+        step("bad and good")
+
+    elseif phase == "bad and good" then
+        if not handled("R14good") and clock < 5 then return end
+        T("R14_an_entry_that_is_no_list_of_players_adds_nobody_and_is_logged",
+            handled("R14bad") and to("R14bad") == "" and to("R14good") == "4" and seen.named ~= nil,
+            string.format("to=[%s] beside a good list=[%s] all named=%s", to("R14bad"), to("R14good"),
+                tostring(seen.named ~= nil)))
+        listen(2, { a = { player[3], player[6] } })
+        listen(4, { a = { player[6] } })
+        send(2, "R15")
+        send(4, "R16")
+        step("observer and silenced")
+
+    elseif phase == "observer and silenced" then
+        if not (handled("R15") and handled("R16")) and clock < 5 then return end
+        T("R15_an_observer_on_a_list_is_sent_nothing", handled("R15") and to("R15") == "6", to("R15"))
+        T("R16_a_silenced_speaker_with_a_list_is_sent_to_nobody", handled("R16") and to("R16") == "", to("R16"))
+        c[7] = commands:spawn({
+            ["core/net/connection"] = { client_id = 7, observer = false }, ["core/net/sync"] = false, ChildOf = net,
+        }):id()
+        player[7] = commands:spawn({
+            player = { client_id = 7 }, ["core/net/owner"] = c[7], ["core/net/sync"] = false,
+        }):id()
+        step("seven comes")
+
+    elseif phase == "seven comes" then
+        if not world:get_entity(player[7]):has("voip/participant") and clock < 5 then return end
+        if not seen.seven then
+            seen.seven = true
+            listen(7, { a = { player[2] } })
+            listen(2, { a = { player[7], player[6] } })
+            send(2, "R17here")
+            return
+        end
+        if not handled("R17here") and clock < 5 then return end
+        commands:entity(player[7]):remove("core/net/owner")
+        step("seven leaves")
+
+    elseif phase == "seven leaves" then
+        local e = world:get_entity(player[7])
+        if (e:has("voip/participant") or e:has("voip/listeners")) and clock < 3 then return end
+        if not seen.left then
+            seen.left = true
+            send(2, "R17left")
+            return
+        end
+        if not handled("R17left") and clock < 5 then return end
+        T("R17_a_listed_player_who_left_is_skipped_and_their_own_lists_go",
+            to("R17here") == "6,7" and to("R17left") == "6" and not e:has("voip/participant")
+                and not e:has("voip/listeners"),
+            string.format("here=[%s] left=[%s] participant=%s lists=%s", to("R17here"), to("R17left"),
+                tostring(e:has("voip/participant")), tostring(e:has("voip/listeners"))))
+        seen.reloads = reloads
+        write_file_bytes(SERVER_HALF, read_file_bytes(SERVER_HALF))
+        step("reloading")
+
+    elseif phase == "reloading" then
+        if (reloads == seen.reloads or clock < 1) and clock < 10 then return end
+        send(2, "R18")
+        step("reloaded")
+
+    elseif phase == "reloaded" then
+        if not handled("R18") and clock < 5 then return end
+        T("R18_a_hot_reload_keeps_the_lists", reloads > seen.reloads and handled("R18") and to("R18") == "6",
+            string.format("reloads=%d to=[%s]", reloads - seen.reloads, to("R18")))
         finish()
     end
 
