@@ -14,6 +14,6 @@
 - [x] 3.2 `voip/tests/test_voip_client.lua`: a remote participant gets an empty `voip/volume`, and one already written is kept; at 0 no decoder opens and nothing is written; going to 0 writes one block more and no further; back above 0 primes and plays; muted at volume 1 is silent; an entry removed plays again; a hot reload
 - [x] 3.3 Each new case mutation-checked (the fix taken out, the case fails)
 - [x] 3.4 `voip/agent-docs/manifest.md`: `exposes`, both components, the relay, Receiving, Playback, the measured cost, an example of each under Use
-- [ ] 3.5 Two clients by ear: one speaks while the other's entry goes 1 → 0 → 1 and left → right, slowly and at once: no click
+- [x] 3.5 Two clients by ear: one speaks while the other's entry goes 1 → 0 → 1 and left → right, slowly and at once: no click
 
 Acceptance: from `Hello-Library/assets`, `hello --script modules/voip/tests/test_mix.lua --host --headless`, and the same for `test_voip_client.lua`, `test_voip_panel.lua`, `test_voip_participants.lua`, `test_voip_relay.lua`, `test_voip_silence.lua`, `test_voip_speaking.lua` and `test_base64.lua`: `ALL TESTS PASSED`, no Lua errors in `logs/`. On an engine with the stereo speaker and on one without.
