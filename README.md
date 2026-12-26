@@ -23,9 +23,14 @@ Mods live in `Hello-Library/assets/modules/`, and a mod's name is its path. Fami
 | `projectile` | `projectile`, `projectile/explode` | A ball launched at a velocity, and what happens when it hits |
 | `ai` | `ai/agent`, `ai/nav`, `ai/perception`, `ai/steering`, `ai/behavior/chase` | Agents that run on the server and walk, look, listen and choose what to do |
 | `animation` | `animation`, `animation/sprite` | Skeletal animation and 2D sprite animation |
+| `avatar` | `avatar`, `avatar/look`, `avatar/ragdoll` | A player's character model, its head turned where it looks on any skeleton, and a limp body |
+| `zone` | `zone`, `zone/pass_through`, `zone/key` | Volumes that know which players stand in them, and kinds that act on them: a safe area, a pressure plate |
+| `key` | `key`, `key/lock` | Keys as names on players, items and switches, and locks open while their needs are met |
+| `stats` | `stats`, `stats/health`, `stats/stamina` | Values on a player that rates and changes move, predicted on its owner's screen |
+| `voice` | `voip`, `voice` | Voice chat, and who hears whom: by distance, or on a shared channel at any distance |
 | `ui` | `ui/style`, `ui/theme`, `ui/theme/dark` | UI colors by role, and themes that set them |
 | `sidebar` | `sidebar`, `sidebar/profiler`, `sidebar/file_browser` | An icon bar and the panels it opens |
-| Single jobs | `input`, `cooldown`, `collision_trigger`, `notification`, `transform/follow`, `map/default` | Input actions, named timers, overlap triggers, toasts, following a parent's position, a flat lit ground |
+| Single jobs | `input`, `cooldown`, `collision_trigger`, `notification`, `transform/follow`, `map/default`, `pass_through`, `facing/look`, `hide_head` | Input actions, named timers, overlap triggers, toasts, following a parent's position, a flat lit ground, players walking through each other, a body turned toward where it looks, a head hidden from its own camera |
 
 ## How a mod is laid out
 
