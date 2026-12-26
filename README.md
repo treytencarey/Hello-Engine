@@ -25,7 +25,7 @@ Mods live in `Hello-Library/assets/modules/`, and a mod's name is its path. Fami
 | `animation` | `animation`, `animation/sprite` | Skeletal animation and 2D sprite animation |
 | `avatar` | `avatar`, `avatar/look`, `avatar/ragdoll` | A player's character model, its head turned where it looks on any skeleton, and a limp body |
 | `zone` | `zone`, `zone/pass_through`, `zone/key` | Volumes that know which players stand in them, and kinds that act on them: a safe area, a pressure plate |
-| `key` | `key`, `key/lock` | Keys as names on players, items and switches, and locks open while their needs are met |
+| `key` | `key`, `key/lock`, `key/lock/clip` | Keys as names on players, items and switches, locks open while their needs are met, and a clip that plays with its lock |
 | `stats` | `stats`, `stats/health`, `stats/stamina` | Values on a player that rates and changes move, predicted on its owner's screen |
 | `voice` | `voip`, `voice` | Voice chat, and who hears whom: by distance, or on a shared channel at any distance |
 | `ui` | `ui/style`, `ui/theme`, `ui/theme/dark` | UI colors by role, and themes that set them |
