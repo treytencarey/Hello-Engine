@@ -1,11 +1,13 @@
 -- A lock: open while every need is met at once. It finds its keys itself, by name; nothing points
--- at it. An anyone-need `{ name, n }` is met while at least `n` holders of `name` (`key.names`) are in
--- the world. A user-need is met once the player pressing the lock (`interact/pressed`) holds the
+-- at it. An anyone-need `{ name, n }` is met while at least `n` holders of `name` (any entry of their
+-- `key`) are in the world. A user-need is met once the player pressing the lock (`interact/pressed`) holds the
 -- name, itself or an entity below it (a carried item), and stays met: it joins `key/lock/given`. The
--- lock opens nothing itself: a game's door reads `key/lock/open`. Server only.
+-- lock opens nothing itself: its kinds do (`key/lock/clip`), or a game's door reads `key/lock/open`.
+-- It never changes a holder's `key`. Server only.
 --
--- event key/used = { entity = <the holder>, lock, name }   a consumed key given: its holder's own mod
---                                                           uses it up
+-- event key/used = { entity = <the holder>, lock, name, source }   a consumed key given: the entry
+--                                                                   that held it (`key[source]`), whose
+--                                                                   own mod uses it up
 
 local On = require("bevy::ecs::prelude::On")
 
@@ -16,17 +18,30 @@ local function listed(list, x)
     return false
 end
 
--- How many holders hold each name; a holder naming one twice counts once.
+-- A holder's sources, in order, so "the first entry naming it" is the same each time.
+local function sources(h)
+    local out = {}
+    for source in pairs(h:get("key")) do out[#out + 1] = source end
+    table.sort(out)
+    return out
+end
+
+-- The union of a holder's entries: { [<name>] = <the first source naming it> }.
+local function names(h)
+    local key, out = h:get("key"), {}
+    for _, source in ipairs(sources(h)) do
+        for _, name in ipairs(key[source]) do
+            if out[name] == nil then out[name] = source end
+        end
+    end
+    return out
+end
+
+-- How many holders hold each name; a holder naming one in several entries counts once.
 local function counted(holders)
     local count = {}
     for _, h in ipairs(holders:iter()) do
-        local seen = {}
-        for _, name in ipairs(h:get("key").names or {}) do
-            if not seen[name] then
-                seen[name] = true
-                count[name] = (count[name] or 0) + 1
-            end
-        end
+        for name in pairs(names(h)) do count[name] = (count[name] or 0) + 1 end
     end
     return count
 end
@@ -116,11 +131,12 @@ app:add_observer(On["interact/pressed"], {
     for _, need in ipairs(cfg.needs or {}) do
         if need.by == "user" and not listed(given, need.name) then
             for _, h in ipairs(mine) do
-                if listed(h:get("key").names, need.name) then
+                local source = names(h)[need.name]
+                if source ~= nil then
                     given[#given + 1] = need.name
                     gave = true
                     if need.consume then
-                        commands:trigger("key/used", { entity = h:id(), lock = lock:id(), name = need.name })
+                        commands:trigger("key/used", { entity = h:id(), lock = lock:id(), name = need.name, source = source })
                     end
                     break
                 end
