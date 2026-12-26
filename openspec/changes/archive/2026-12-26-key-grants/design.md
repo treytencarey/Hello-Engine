@@ -1,0 +1,1 @@
+The design is the master's: hello-plans:key-grants `design.md`, decisions 1 (keys held by source), 2 (a zone gives its key to the players in it), 3 (used up by its source) and 4 (reactions are kinds of lock), and its Risks.
