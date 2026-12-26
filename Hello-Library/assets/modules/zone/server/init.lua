@@ -36,14 +36,27 @@ local function in_shape(cfg, place, p)
     return math.abs(l.x) <= cfg.size.x / 2 and math.abs(l.y) <= cfg.size.y / 2 and math.abs(l.z) <= cfg.size.z / 2
 end
 
--- In the shape, and with `sight`, nothing solid on the line from the zone's node to the player.
-local function holds(rapier, cfg, place, player, p)
+-- The player carrying a zone: the zone's root, when that root is a player (`players` holds them). A
+-- zone on a map's node has none.
+local function carrier_of(players, z)
+    local root = players:root_ancestor(z)
+    return players:contains(root) and root or nil
+end
+
+-- In the shape, and with `sight`, nothing solid on the line from the zone's node to the player. The
+-- line skips every collider under the player tested and under the zone's carrier, whose body a
+-- carried zone's node starts inside; `players` walks the hierarchy.
+local function holds(rapier, players, cfg, place, player, p, carrier)
     if not in_shape(cfg, place, p) then return false end
     if cfg.sight ~= true then return true end
     local from = place.translation
     local line = { x = p.x - from.x, y = p.y - from.y, z = p.z - from.z }
+    local function solid(hit)
+        local root = players:root_ancestor(hit)
+        return root ~= player and root ~= carrier
+    end
     return rapier:cast_ray(from, Vec3.normalize_or_zero(line), Vec3.length(line), true,
-        { exclude_rigid_body = player, flags = "EXCLUDE_SENSORS" }) == nil
+        { predicate = solid, flags = "EXCLUDE_SENSORS" }) == nil
 end
 
 local function listed(list, e)
@@ -121,15 +134,17 @@ end):in_set("zone/sync")
 app:add_systems(First, {
     Query[{ added = { "core/net/owner" }, with = { "player", "Transform" } }],
     Query[{ with = { "zone", "GlobalTransform" }, optional = { "zone/inside" } }],
+    Query[{ with = { "player", "core/net/owner" } }],
     ReadRapierContext,
     Commands,
-}, function(arrived, zones, rapier, commands)
+}, function(arrived, zones, players, rapier, commands)
     for _, z in ipairs(zones:iter()) do
         local cfg, place = z:get("zone"), z.GlobalTransform:compute_transform()
+        local carrier = carrier_of(players, z:id())
         local want = {}
         for _, p in ipairs(z:get("zone/inside") or {}) do want[#want + 1] = p end
         for _, p in ipairs(arrived:iter()) do
-            if not listed(want, p:id()) and holds(rapier, cfg, place, p:id(), p:get("Transform").translation) then
+            if not listed(want, p:id()) and holds(rapier, players, cfg, place, p:id(), p:get("Transform").translation, carrier) then
                 want[#want + 1] = p:id()
             end
         end
@@ -173,8 +188,11 @@ app:add_systems(Update, {
         local cfg = z:get("zone")
         if polled(cfg) then
             local place, want = z.GlobalTransform:compute_transform(), {}
+            local carrier = carrier_of(players, z:id())
             for _, p in ipairs(players:iter()) do
-                if holds(rapier, cfg, place, p:id(), p:get("Transform").translation) then want[#want + 1] = p:id() end
+                if holds(rapier, players, cfg, place, p:id(), p:get("Transform").translation, carrier) then
+                    want[#want + 1] = p:id()
+                end
             end
             settle(commands, z, want)
         end
@@ -198,12 +216,13 @@ app:add_systems(PostUpdate, {
 }, function(zones, players, rapier, commands)
     for _, z in ipairs(zones:iter()) do
         local cfg, place = z:get("zone"), z.GlobalTransform:compute_transform()
+        local carrier = carrier_of(players, z:id())
         local want = {}
         if not polled(cfg) and z:has("collision_trigger") then
             for _, p in ipairs(players:iter_many(z:get("collision_trigger").inside or {})) do want[#want + 1] = p:id() end
         end
         for _, p in ipairs(players:iter()) do
-            if not listed(want, p:id()) and holds(rapier, cfg, place, p:id(), p:get("Transform").translation) then
+            if not listed(want, p:id()) and holds(rapier, players, cfg, place, p:id(), p:get("Transform").translation, carrier) then
                 want[#want + 1] = p:id()
             end
         end

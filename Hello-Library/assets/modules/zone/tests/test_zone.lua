@@ -25,6 +25,12 @@
 --   Z8 `player` taken off one that stays in a sphere: out of the list, `zone/left` once
 --   Z9 a player despawned (its client gone): out of the list
 --   Z10 `zone` taken off a box that stays: its list and its sensor go, and its sync entries
+--   Z12 a cone that must see, carried by a player (its child, its node at the eye inside the
+--      player's capsule): another player in its cone in the clear is held, from the frame the cone
+--      is found; behind a wall, not
+--   Z14 a player arriving in a carried cone's view is held in the frame it is first sent
+--   Z13 a zone that must see on a map's node, a wall of the same map between it and a player: not
+--      held; in the clear: held (the map's root is no player, so its walls are never skipped)
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local Net = require("modules/core/net/shared/net.lua")
@@ -103,6 +109,20 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         RigidBody3d = "Fixed",
         ["core/net/sync"] = false,
     })
+    -- the wall before a carried cone's far end
+    commands:spawn({
+        Transform = { translation = { x = 80, y = 1.5, z = -5 } },
+        Collider3d = { cuboid = { hx = 1.5, hy = 2, hz = 0.1 } },
+        RigidBody3d = "Fixed",
+        ["core/net/sync"] = false,
+    })
+    -- a map: its root, a zone that must see, and a wall of its own beside it
+    local map = commands:spawn({ Name = "zz_map", Transform = { translation = { x = 100, y = 0, z = 0 } },
+        ["core/net/sync"] = false }):id()
+    commands:spawn({ ["zz/zone"] = { name = "mapsee" }, ChildOf = map, Transform = { translation = { x = 0, y = 1, z = 0 } },
+        zone = { shape = "sphere", radius = 4, sight = true }, ["core/net/sync"] = false })
+    commands:spawn({ ChildOf = map, Transform = { translation = { x = 0, y = 1.5, z = 2 } },
+        Collider3d = { cuboid = { hx = 2.5, hy = 2, hz = 0.1 } }, RigidBody3d = "Fixed", ["core/net/sync"] = false })
 end)
 
 -- What was said, in order: { kind, zone, player }.
@@ -334,7 +354,7 @@ step(after(1), function(world, commands)
     commands:entity(zone(world, "box"):id()):remove("zone")
     commands:entity(zone(world, "sphere"):id()):remove("zone")
 end)
-step(after(0.5), function(world)
+step(after(0.5), function(world, commands)
     local box, sphere = zone(world, "box"), zone(world, "sphere")
     local s = sphere:get("core/net/sync")
     suite.assert_test("Z10_zone_taken_off_takes_its_list_its_sensor_and_its_sync_entries",
@@ -342,6 +362,66 @@ step(after(0.5), function(world)
             and not sphere:has("zone/inside") and (type(s) ~= "table" or (s.zone == nil and s["zone/inside"] == nil)),
         string.format("list %s, trigger %s, collider %s, sync %s", tostring(box:has("zone/inside")),
             tostring(box:has("collision_trigger")), tostring(box:has("Collider3d")), tostring(type(s) == "table" and s.zone)))
+    for _, id in ipairs({ 103, 104 }) do
+        commands:spawn({ ["core/net/connection"] = { client_id = id, observer = false }, ["core/net/sync"] = false })
+    end
+end)
+local carried = {}
+-- Before Update, where a zone that must see is tested again each frame: the held cone's list as
+-- `zone/found` left it, and 105's place in the second held cone's as `zone/arrive` left it.
+local firsts = {}
+app:add_systems(PreUpdate, { World }, function(world)
+    local held = zone(world, "held")
+    if firsts.held == nil and held and held:has("zone/inside") then firsts.held = inside(world, "held", 103) end
+    if firsts[105] == nil and player(world, 105) then firsts[105] = inside(world, "held2", 105) end
+end):in_set("zz/zone_firsts")
+step(function(world) return player(world, 103) and player(world, 104) and t - mark > 1 end, function(world, commands)
+    move(commands, player(world, 104), 80, 1, 0)
+    move(commands, player(world, 103), 80, 1, -3)
+end)
+step(after(1.5), function(world, commands)
+    -- held at 104's eye, inside its capsule (radius 0.4, half height 0.5), facing its -Z
+    commands:spawn({ ["zz/zone"] = { name = "held" }, ChildOf = player(world, 104):id(),
+        Transform = { translation = { x = 0, y = 0.6, z = 0 } },
+        zone = { shape = "cone", range = 10, angle = math.rad(25), sight = true }, ["core/net/sync"] = false })
+end)
+step(after(1), function(world, commands)
+    carried.clear = inside(world, "held", 103) and firsts.held == true
+    move(commands, player(world, 103), 80, 1, -7)
+end)
+step(after(1), function(world, commands)
+    suite.assert_test("Z12_a_carried_zone_that_must_see_holds_who_it_sees_past_its_carrier_not_behind_a_wall",
+        carried.clear and not inside(world, "held", 103) and not inside(world, "held", 104),
+        string.format("clear (and found) %s %s, behind the wall %s, carrier %s", tostring(carried.clear), tostring(firsts.held), tostring(inside(world, "held", 103)),
+            tostring(inside(world, "held", 104))))
+    move(commands, player(world, 103), 100, 1, 3.5)
+end)
+step(after(1.5), function(world, commands)
+    carried.walled = inside(world, "mapsee", 103)
+    move(commands, player(world, 103), 100, 1, -2)
+end)
+step(after(1.5), function(world, commands)
+    suite.assert_test("Z13_a_maps_zone_that_must_see_holds_no_one_behind_its_own_maps_wall",
+        carried.walled == false and inside(world, "mapsee", 103),
+        string.format("behind the wall %s, in the clear %s", tostring(carried.walled), tostring(inside(world, "mapsee", 103))))
+    -- 104 behind the spawn point, a second cone at its eye turned to face it; the spawner's player for
+    -- 102, given again after `player` was taken off, out of the way
+    for _, q in ipairs(world:query({ with = { "player", "core/net/owner" } })) do
+        local c = world:get_entity(q:get("core/net/owner"))
+        if c and (c:get("core/net/connection") or {}).client_id == 102 then move(commands, q, -20, 1, 20) end
+    end
+    move(commands, player(world, 104), 1.5, 1, -5)
+    commands:spawn({ ["zz/zone"] = { name = "held2" }, ChildOf = player(world, 104):id(),
+        Transform = { translation = { x = 0, y = 0.6, z = 0 }, rotation = Quat.from_rotation_y(math.pi) },
+        zone = { shape = "cone", range = 10, angle = math.rad(25), sight = true }, ["core/net/sync"] = false })
+end)
+step(after(1.5), function(world, commands)
+    commands:spawn({ ["core/net/connection"] = { client_id = 105, observer = false }, ["core/net/sync"] = false })
+end)
+step(function(world) return player(world, 105) and t - mark > 1 end, function(world)
+    suite.assert_test("Z14_a_player_arriving_in_a_carried_zones_view_is_held_as_it_is_first_sent",
+        firsts[105] == true and inside(world, "held2", 105),
+        string.format("first %s, now %s", tostring(firsts[105]), tostring(inside(world, "held2", 105))))
 end)
 
 local done = false
