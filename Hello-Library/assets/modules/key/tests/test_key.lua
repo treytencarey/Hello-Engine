@@ -33,7 +33,8 @@
 --   K18 an item's entry consumed: `key/used.source` names the first of its entries naming the key,
 --      and the lock leaves both as they were
 --   K20 `key/lock/clip` alone on a node: `key/lock` comes with its defaults (open); its door's player
---      arriving late is readied then, forward
+--      arriving late is readied then, forward; a lever with its own clip whose player arrives late is
+--      driven forward then, never marked
 --   K21 a door's clip, found at the frame above the leaf it names, given backward while its lock is
 --      closed, marked; forward at its speed while open, backward as the lock closes; a latched lock's
 --      own clip stays forward; a lever whose own clips do not list the clip left alone; a lever named
@@ -131,6 +132,9 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
     ids.late_door = commands:spawn({ Name = "zz_late_door", ChildOf = map, Transform = {}, ["core/net/sync"] = false }):id()
     ids.late_lock = commands:spawn({ ChildOf = map, Transform = {}, ["core/net/sync"] = false,
         ["key/lock/clip"] = { clip = "zz_late", target = "zz_late_door" } }):id()
+    ids.late_lever = commands:spawn({ Name = "zz_late_lever", ChildOf = map, Transform = {}, ["core/net/sync"] = false,
+        ["animation/clip"] = { clips = { zz_pull = 1 }, speed = 0 } }):id()
+    commands:spawn({ ChildOf = map, Transform = {}, ["core/net/sync"] = false, ["key/lock/clip"] = { target = "zz_late_lever" } })
 end)
 
 -- A key item's mod, as a game writes one: used, it goes, unless it is kept.
@@ -209,14 +213,16 @@ end)
 step(after(0.3), function(world, commands)
     seen.late_door_still = get(world, ids.late_door, "animation/clip")
     commands:entity(ids.late_door):insert({ AnimationPlayer = {} })
+    commands:entity(ids.late_lever):insert({ AnimationPlayer = {} })
 end)
 step(after(0.3), function(world, commands)
     local base = get(world, ids.late_lock, "key/lock") or {}
     suite.assert_test("K20_a_clip_alone_brings_its_lock_with_defaults_and_readies_a_late_player_forward",
         seen.late_door_before == nil and seen.late_door_still == nil and type(base.needs) == "table" and #base.needs == 0 and base.hold == "live"
-            and open(world, "late_lock") and speed(world, ids.late_door) == 1 and gave(world, ids.late_door) == ids.late_lock,
-        string.format("before %s, needs %s hold %s, open %s, speed %s", tostring(seen.late_door_before), tostring(base.needs),
-            tostring(base.hold), tostring(open(world, "late_lock")), tostring(speed(world, ids.late_door))))
+            and open(world, "late_lock") and speed(world, ids.late_door) == 1 and gave(world, ids.late_door) == ids.late_lock
+            and speed(world, ids.late_lever) == 1 and gave(world, ids.late_lever) == nil,
+        string.format("before %s, needs %s hold %s, open %s, speed %s, the lever's %s", tostring(seen.late_door_before), tostring(base.needs),
+            tostring(base.hold), tostring(open(world, "late_lock")), tostring(speed(world, ids.late_door)), tostring(speed(world, ids.late_lever))))
 end)
 step(after(0.3), function(world, commands)
     suite.assert_test("K1_an_anyone_need_counts_a_holder_spawned_after_the_lock_and_not_once_it_goes",
