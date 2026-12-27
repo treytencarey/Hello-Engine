@@ -42,6 +42,14 @@
 --   Z19 a hot reload: the placed zones stay where they stood, their Transforms the offsets, and the
 --      carried box keeps its player
 --   Z10 and Z11 also see a sensor's parts go (its collider, its mass)
+--   Z20 a box zone put round a dynamic body at rest, on an entity whose trigger is not a sensor yet
+--      (`collision_trigger/init` does not run in that frame, as when the mod is required again on a
+--      scene's re-spawn): the body is not moved, and the zone has no shape until it is a sensor
+--   Z21 made a sensor: its shape lands, and a player walking in after is counted
+--   Z22 a zone spawned round a body in the frame `collision_trigger` is reloaded: the body is not moved
+--   Z23 a zone on an entity already a sensor (its owner's `Sensor3d`, no trigger): it gets its
+--      trigger and its shape, and counts a player walking in
+--   Z0b in no frame does a zone hold `Collider3d` without `Sensor3d`
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local Net = require("modules/core/net/shared/net.lua")
@@ -57,6 +65,15 @@ local SCENE, scene_asset = "modules/zone/tests/fixtures/zz_zone_scene.gltf#Scene
 app:add_systems(Startup, { World, Commands, Res[AssetServer] }, function(world, commands, assets)
     Net.declare_ownership(world, commands)
     scene_asset = assets:load(SCENE)
+    -- two boxes at rest, kept awake (a sleeping body ignores a new collider), which zones are later
+    -- put round; and a trigger with nothing else, made a sensor by its mod here, which Z20 makes a zone
+    for i, name in ipairs({ "rest", "rest2" }) do
+        commands:spawn({ ["zz/body"] = { name = name }, Transform = { translation = { x = -60 - i * 10, y = 0.5, z = 0 } },
+            RigidBody3d = "Dynamic", Collider3d = { cuboid = { hx = 0.5, hy = 0.5, hz = 0.5 } },
+            Sleeping3d = { normalized_linear_threshold = -1, angular_threshold = -1, sleeping = false }, ["core/net/sync"] = false })
+    end
+    commands:spawn({ ["zz/zone"] = { name = "unsensed" }, Transform = { translation = { x = -70, y = 1.5, z = 0 } },
+        collision_trigger = {}, ["core/net/sync"] = false })
     -- two dynamic balls on the floor, one with a zone on a child
     for i, name in ipairs({ "bare", "zoned" }) do
         local ball = commands:spawn({ ["zz/body"] = { name = name }, Transform = { translation = { x = -50 - i * 5, y = 0.5, z = 0 } },
@@ -576,6 +593,71 @@ step(after(1), function(world, commands)
     suite.assert_test("Z17b_a_player_walking_out_of_a_carried_box_leaves_it",
         not inside(world, "carried", 103) and count(world, "left", "carried", 103, mark_said) == 1,
         string.format("inside %s, left %d", tostring(inside(world, "carried", 103)), count(world, "left", "carried", 103, mark_said)))
+end)
+
+-- Every frame a zone held `Collider3d` without `Sensor3d` (solid), by name.
+local solid = {}
+app:add_systems(Last, { Query[{ with = { "zone", "Collider3d" }, optional = { "Sensor3d", "zz/zone", "Name" } }] }, function(zones)
+    for _, z in ipairs(zones:iter()) do
+        if not z:has("Sensor3d") then solid[#solid + 1] = named(z) end
+    end
+end):in_set("zz/zone_solid")
+
+local function body_at(world, name)
+    for _, b in ipairs(world:query({ with = { "zz/body", "Transform" } })) do
+        if b:get("zz/body").name == name then return b:get("Transform").translation end
+    end
+end
+local function moved(from, to) return from == nil or to == nil or not near(from, to) end
+local rest = {}
+step(after(0.5), function(world, commands)
+    -- the trigger no longer a sensor, as one whose mod has not run yet
+    commands:entity(zone(world, "unsensed"):id()):remove("Sensor3d")
+end)
+step(after(0.5), function(world, commands)
+    rest.from = body_at(world, "rest")
+    commands:entity(zone(world, "unsensed"):id()):insert({ zone = { size = { x = 4, y = 3, z = 4 } } })
+end)
+step(after(1.5), function(world, commands)
+    local z = zone(world, "unsensed")
+    rest.to = body_at(world, "rest")
+    suite.assert_test("Z20_a_zone_put_round_a_body_before_its_trigger_is_a_sensor_moves_it_by_nothing",
+        not moved(rest.from, rest.to) and not z:has("Collider3d"),
+        string.format("moved %s, a shape %s", tostring(moved(rest.from, rest.to)), tostring(z:has("Collider3d"))))
+    commands:entity(z:id()):insert({ Sensor3d = {} })
+end)
+step(after(0.5), function(world, commands)
+    rest.built = zone(world, "unsensed"):has("Collider3d")
+    move(commands, player(world, 103), -68.6, 1, 1.5)
+end)
+step(after(1), function(world, commands)
+    suite.assert_test("Z21_made_a_sensor_its_shape_lands_and_a_player_walking_in_is_counted",
+        rest.built and inside(world, "unsensed", 103) and not moved(rest.from, body_at(world, "rest")),
+        string.format("built %s, held %s", tostring(rest.built), tostring(inside(world, "unsensed", 103))))
+    rest.from2 = body_at(world, "rest2")
+    write_file_bytes("assets/modules/collision_trigger/shared/init.lua", read_file_bytes("assets/modules/collision_trigger/shared/init.lua"))
+    commands:spawn({ ["zz/zone"] = { name = "reloaded" }, Transform = { translation = { x = -80, y = 1.5, z = 0 } },
+        zone = { size = { x = 4, y = 3, z = 4 } }, ["core/net/sync"] = false })
+end)
+step(after(1.5), function(world, commands)
+    local z = zone(world, "reloaded")
+    suite.assert_test("Z22_a_zone_spawned_round_a_body_as_collision_trigger_reloads_moves_it_by_nothing",
+        not moved(rest.from2, body_at(world, "rest2")) and z:has("Collider3d") and z:has("collision_trigger"),
+        string.format("moved %s, a shape %s", tostring(moved(rest.from2, body_at(world, "rest2"))), tostring(z:has("Collider3d"))))
+    commands:spawn({ ["zz/zone"] = { name = "owned" }, Transform = { translation = { x = -90, y = 1.5, z = 0 } },
+        Sensor3d = {}, zone = { size = { x = 4, y = 3, z = 4 } }, ["core/net/sync"] = false })
+end)
+step(after(0.5), function(world, commands)
+    move(commands, player(world, 103), -90, 1, 0)
+end)
+step(after(1), function(world, commands)
+    local z = zone(world, "owned")
+    suite.assert_test("Z23_a_zone_on_an_entity_already_a_sensor_gets_its_trigger_and_counts",
+        z:has("collision_trigger") and z:has("Collider3d") and inside(world, "owned", 103),
+        string.format("trigger %s, shape %s, held %s", tostring(z:has("collision_trigger")), tostring(z:has("Collider3d")),
+            tostring(inside(world, "owned", 103))))
+    suite.assert_test("Z0b_no_zone_ever_holds_a_shape_without_being_a_sensor", #solid == 0,
+        string.format("%d frames solid, first %s", #solid, tostring(solid[1])))
 end)
 
 local done = false
