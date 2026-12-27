@@ -1,0 +1,1 @@
+The design is the master's: hello-plans:zone-sensor-never-solid `design.md`, decision 1 (the shape is never solid: build (a), the shape follows `Sensor3d`; fallback (b), `zone` inserts `Sensor3d` with the shape) and its Risks.
