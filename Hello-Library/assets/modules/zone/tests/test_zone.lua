@@ -31,17 +31,41 @@
 --   Z14 a player arriving in a carried cone's view is held in the frame it is first sent
 --   Z13 a zone that must see on a map's node, a wall of the same map between it and a player: not
 --      held; in the clear: held (the map's root is no player, so its walls are never skipped)
+--   Z15 a box zone child spawned in one frame with its parent, placed and turned (a light's): its
+--      place is the parent's times its offset, and its Transform stays the offset, as first seen
+--      after transforms propagate and 60 frames on; a player standing there is in its list
+--   Z16 a zone on a scene's node (a glTF custom property, turned by its parent node): the same, and
+--      a player standing there is in its list, every load
+--   Z17 a box carried by a player (a kinematic body) holds another player walking into it, and lets
+--      it go walking out
+--   Z18 a zone on a dynamic body's child leaves the body's mass as it was
+--   Z19 a hot reload: the placed zones stay where they stood, their Transforms the offsets, and the
+--      carried box keeps its player
+--   Z10 and Z11 also see a sensor's parts go (its collider, its mass)
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local Net = require("modules/core/net/shared/net.lua")
+local AssetServer = require("bevy::asset::AssetServer")
 local On = require("bevy::ecs::prelude::On")
 local Quat = require("bevy::math::Quat")
 
 local suite = require("modules/core/test_helpers.lua").create_suite("ZoneSuite")
 local SERVER = "modules/zone/server/init.lua"
 
-app:add_systems(Startup, { World, Commands }, function(world, commands)
+-- The scene of Z16, loaded at the start and spawned twice.
+local SCENE, scene_asset = "modules/zone/tests/fixtures/zz_zone_scene.gltf#Scene0", nil
+app:add_systems(Startup, { World, Commands, Res[AssetServer] }, function(world, commands, assets)
     Net.declare_ownership(world, commands)
+    scene_asset = assets:load(SCENE)
+    -- two dynamic balls on the floor, one with a zone on a child
+    for i, name in ipairs({ "bare", "zoned" }) do
+        local ball = commands:spawn({ ["zz/body"] = { name = name }, Transform = { translation = { x = -50 - i * 5, y = 0.5, z = 0 } },
+            RigidBody3d = "Dynamic", Collider3d = { ball = { radius = 0.5 } }, ReadMassProperties3d = {}, ["core/net/sync"] = false }):id()
+        if name == "zoned" then
+            commands:spawn({ ["zz/zone"] = { name = "weightless" }, ChildOf = ball, Transform = { translation = { x = 0, y = 0, z = -3 } },
+                zone = { size = { x = 2, y = 2, z = 2 } }, ["core/net/sync"] = false })
+        end
+    end
     commands:spawn({ ["core/world/net"] = { mode = "server" }, ["core/net/sync"] = false })
     commands:spawn({ ["player/spawner"] = {}, ["core/net/sync"] = false })
     commands:spawn({
@@ -135,7 +159,7 @@ app:add_observer(On["zone/left"], {}, function(event)
 end)
 
 local function zone(world, name)
-    for _, z in ipairs(world:query({ with = { "zz/zone" }, optional = { "zone", "zone/inside", "core/net/sync", "collision_trigger", "Collider3d" } })) do
+    for _, z in ipairs(world:query({ with = { "zz/zone" }, optional = { "zone", "zone/inside", "core/net/sync", "collision_trigger", "Collider3d", "ColliderMassProperties3d" } })) do
         if z:get("zz/zone").name == name then return z end
     end
 end
@@ -181,6 +205,63 @@ end):in_set("zz/zone_writes")
 local function move(commands, p, x, y, z)
     commands:entity(p:id()):insert({ ["core/net/sync/Transform"] = {
         translation = { x = x, y = y or 1, z = z }, rotation = { x = 0, y = 0, z = 0, w = 1 } } })
+end
+
+-- Each placed zone's Transform and place (by its `zz/zone` name, or a scene node's Name), as first
+-- seen after transforms have propagated, 60 frames on, and now. A scene loaded again starts afresh.
+local scene
+local placed = {}
+local function named(e)
+    if e:has("zz/zone") then return e:get("zz/zone").name end
+    local n = e:get("Name")
+    return type(n) == "table" and n.name or n
+end
+app:add_systems(Last, { Query[{ with = { "zone", "Transform", "GlobalTransform" }, optional = { "zz/zone", "Name" } }] }, function(zones)
+    for _, e in ipairs(zones:iter()) do
+        local n = named(e)
+        if n == "fixture" or n == "zz_lamp" then
+            local r = placed[n]
+            if r == nil or r.id ~= e:id() then
+                r = { id = e:id(), frames = 0 }
+                placed[n] = r
+            end
+            r.frames = r.frames + 1
+            r.now = { t = e:get("Transform").translation, g = e.GlobalTransform:compute_transform().translation }
+            if r.frames == 1 then r.first = r.now elseif r.frames == 60 then r.later = r.now end
+        end
+    end
+end):in_set("zz/zone_placed")
+
+local function near(a, b)
+    return math.abs(a.x - b.x) < 1e-3 and math.abs(a.y - b.y) < 1e-3 and math.abs(a.z - b.z) < 1e-3
+end
+
+-- First seen and 60 frames on: its Transform the offset, its place `at`.
+local function stands(n, offset, at)
+    local r = placed[n]
+    return r ~= nil and r.later ~= nil and near(r.first.t, offset) and near(r.first.g, at)
+        and near(r.later.t, offset) and near(r.later.g, at)
+end
+
+local function describe(n)
+    local r = placed[n]
+    local function v(p) return string.format("(%.2f, %.2f, %.2f)", p.x, p.y, p.z) end
+    if r == nil or r.later == nil then return n .. " not seen 60 frames" end
+    return string.format("%s: Transform %s then %s, place %s then %s", n, v(r.first.t), v(r.later.t), v(r.first.g), v(r.later.g))
+end
+
+-- Whether the scene's lamp zone holds that client's player.
+local function lamp_holds(world, client_id)
+    local p = player(world, client_id)
+    for _, z in ipairs(world:query({ with = { "zone", "Name" }, optional = { "zone/inside" } })) do
+        if named(z) == "zz_lamp" then
+            for _, e in ipairs(z:get("zone/inside") or {}) do
+                if p and e == p:id() then return true end
+            end
+            return false
+        end
+    end
+    return nil
 end
 
 local steps, at, t, mark = {}, 1, 0, 0
@@ -315,7 +396,8 @@ step(after(0.5), function(world, commands)
     local cone, late = zone(world, "cone"), zone(world, "late")
     suite.assert_test("Z11_a_cone_made_a_box_drops_who_stood_in_the_cone_and_is_a_sensor_a_box_made_to_see_is_none",
         shape.cone and not inside(world, "cone", 101) and count(world, "left", "cone", 101, mark_said) == 1
-            and cone:has("collision_trigger") and not late:has("collision_trigger") and not late:has("Collider3d"),
+            and cone:has("collision_trigger") and not late:has("collision_trigger") and not late:has("Collider3d")
+            and not late:has("ColliderMassProperties3d"),
         string.format("in the cone %s, then %s, left %d, the box a sensor %s, the seeing one %s", tostring(shape.cone),
             tostring(inside(world, "cone", 101)), count(world, "left", "cone", 101, mark_said),
             tostring(cone:has("collision_trigger")), tostring(late:has("collision_trigger"))))
@@ -359,6 +441,7 @@ step(after(0.5), function(world, commands)
     local s = sphere:get("core/net/sync")
     suite.assert_test("Z10_zone_taken_off_takes_its_list_its_sensor_and_its_sync_entries",
         not box:has("zone/inside") and not box:has("collision_trigger") and not box:has("Collider3d")
+            and not box:has("ColliderMassProperties3d")
             and not sphere:has("zone/inside") and (type(s) ~= "table" or (s.zone == nil and s["zone/inside"] == nil)),
         string.format("list %s, trigger %s, collider %s, sync %s", tostring(box:has("zone/inside")),
             tostring(box:has("collision_trigger")), tostring(box:has("Collider3d")), tostring(type(s) == "table" and s.zone)))
@@ -418,10 +501,81 @@ end)
 step(after(1.5), function(world, commands)
     commands:spawn({ ["core/net/connection"] = { client_id = 105, observer = false }, ["core/net/sync"] = false })
 end)
-step(function(world) return player(world, 105) and t - mark > 1 end, function(world)
+step(function(world) return player(world, 105) and t - mark > 1 end, function(world, commands)
     suite.assert_test("Z14_a_player_arriving_in_a_carried_zones_view_is_held_as_it_is_first_sent",
         firsts[105] == true and inside(world, "held2", 105),
         string.format("first %s, now %s", tostring(firsts[105]), tostring(inside(world, "held2", 105))))
+    -- a light: its parent placed and turned, its zone child, in one frame
+    local fixture = commands:spawn({ Transform = { translation = { x = 140, y = 3, z = 0 }, rotation = Quat.from_rotation_y(math.pi / 2) },
+        ["core/net/sync"] = false }):id()
+    commands:spawn({ ["zz/zone"] = { name = "fixture" }, ChildOf = fixture, Transform = { translation = { x = 4, y = -2, z = 0 } },
+        zone = { size = { x = 2, y = 2, z = 2 } }, ["core/net/sync"] = false })
+end)
+step(function() return placed.fixture and placed.fixture.later end, function(world, commands)
+    move(commands, player(world, 103), 140, 1, -4)
+end)
+step(after(1), function(world, commands)
+    suite.assert_test("Z15_a_zone_child_spawned_with_its_turned_parent_stands_where_its_node_stands",
+        stands("fixture", { x = 4, y = -2, z = 0 }, { x = 140, y = 1, z = -4 }) and inside(world, "fixture", 103),
+        describe("fixture") .. ", held " .. tostring(inside(world, "fixture", 103)))
+    scene = commands:spawn({ SceneRoot = scene_asset, ["gltf/mod_registry"] = {}, Transform = {},
+        ["core/net/sync"] = false }):id()
+end)
+step(function() return placed.zz_lamp and placed.zz_lamp.later end, function(world, commands)
+    move(commands, player(world, 103), 160, 1, -4)
+end)
+local loads = {}
+step(after(1), function(world, commands)
+    loads[1] = stands("zz_lamp", { x = 4, y = -2, z = 0 }, { x = 160, y = 1, z = -4 }) and lamp_holds(world, 103)
+    loads[1.5] = describe("zz_lamp") .. ", held " .. tostring(lamp_holds(world, 103))
+    commands:entity(scene):despawn()
+end)
+step(after(0.5), function(world, commands)
+    placed.zz_lamp = nil
+    scene = commands:spawn({ SceneRoot = scene_asset, ["gltf/mod_registry"] = {}, Transform = {},
+        ["core/net/sync"] = false }):id()
+end)
+step(function() return placed.zz_lamp and placed.zz_lamp.later end, function(world, commands)
+    suite.assert_test("Z16_a_scene_nodes_zone_stands_where_its_node_stands_every_load",
+        loads[1] and stands("zz_lamp", { x = 4, y = -2, z = 0 }, { x = 160, y = 1, z = -4 }) and lamp_holds(world, 103),
+        string.format("first load: %s; second: %s, held %s", loads[1.5], describe("zz_lamp"), tostring(lamp_holds(world, 103))))
+    -- a box 3 m before 104 (standing at (1.5, 1, -5)), with 103 away from it
+    commands:spawn({ ["zz/zone"] = { name = "carried" }, ChildOf = player(world, 104):id(),
+        Transform = { translation = { x = 0, y = 0, z = -3 } }, zone = { size = { x = 2, y = 2, z = 2 } }, ["core/net/sync"] = false })
+end)
+step(after(1), function(world, commands)
+    move(commands, player(world, 103), 1.5, 1, -8)
+end)
+step(after(1), function(world, commands)
+    suite.assert_test("Z17_a_box_carried_by_a_player_holds_another_walking_into_it", inside(world, "carried", 103), "")
+    local mass = {}
+    for _, b in ipairs(world:query({ with = { "zz/body", "ReadMassProperties3d" } })) do
+        mass[b:get("zz/body").name] = b:get("ReadMassProperties3d").mass
+    end
+    suite.assert_test("Z18_a_zone_on_a_dynamic_bodys_child_leaves_its_mass_as_it_was",
+        mass.bare and mass.zoned and mass.bare > 0 and math.abs(mass.zoned - mass.bare) < 1e-4,
+        string.format("bare %s, zoned %s", tostring(mass.bare), tostring(mass.zoned)))
+    mark_said = #said
+    write_file_bytes("assets/" .. SERVER, read_file_bytes("assets/" .. SERVER))
+end)
+step(after(1.5), function(world, commands)
+    local function now(n, offset, at)
+        local r = placed[n]
+        return r and r.now and near(r.now.t, offset) and near(r.now.g, at)
+    end
+    suite.assert_test("Z19_after_a_hot_reload_placed_zones_stay_where_they_stood",
+        now("fixture", { x = 4, y = -2, z = 0 }, { x = 140, y = 1, z = -4 })
+            and now("zz_lamp", { x = 4, y = -2, z = 0 }, { x = 160, y = 1, z = -4 })
+            and inside(world, "carried", 103) and lamp_holds(world, 103) == false and #said == mark_said,
+        describe("fixture") .. "; " .. describe("zz_lamp") .. string.format("; carried %s, %d said",
+            tostring(inside(world, "carried", 103)), #said - mark_said))
+    mark_said = #said
+    move(commands, player(world, 103), 1.5, 1, -14)
+end)
+step(after(1), function(world, commands)
+    suite.assert_test("Z17b_a_player_walking_out_of_a_carried_box_leaves_it",
+        not inside(world, "carried", 103) and count(world, "left", "carried", 103, mark_said) == 1,
+        string.format("inside %s, left %d", tostring(inside(world, "carried", 103)), count(world, "left", "carried", 103, mark_said)))
 end)
 
 local done = false

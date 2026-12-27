@@ -1,0 +1,10 @@
+{
+  "asset": { "version": "2.0" },
+  "scene": 0,
+  "scenes": [ { "name": "Scene", "nodes": [ 0 ] } ],
+  "nodes": [
+    { "name": "zz_room", "translation": [ 160.0, 3.0, 0.0 ], "rotation": [ 0.0, 0.70710678, 0.0, 0.70710678 ], "children": [ 1 ] },
+    { "name": "zz_lamp", "translation": [ 4.0, -2.0, 0.0 ],
+      "extras": { "zone": "{\"size\": {\"x\": 2, \"y\": 2, \"z\": 2}}" } }
+  ]
+}

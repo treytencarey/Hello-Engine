@@ -1,5 +1,5 @@
--- zone's server half: who stands in each zone. A box or a sphere that need not see is a fixed
--- sensor, a `collision_trigger`, which says who came and went, so nothing runs while nobody crosses
+-- zone's server half: who stands in each zone. A box or a sphere that need not see is a sensor, a
+-- `collision_trigger`, which says who came and went, so nothing runs while nobody crosses
 -- its edge. A cone, and any zone that must see its players (`sight`), is tested each frame: each
 -- player's position against its shape, and with `sight` a ray from its node. A player spawned
 -- inside is found on arrival by the same test, before core first sends it, as its body reaches
@@ -88,7 +88,15 @@ end
 
 -- The sensor of a box or a sphere that need not see, sized whenever the zone changes; none on a zone
 -- that is tested each frame. Before `collision_trigger/init`, so the sensor parts land in the same
--- frame and Rapier never builds the shape solid.
+-- frame and Rapier never builds the shape solid. A collider with no body of its own: Rapier places
+-- it from its node's GlobalTransform, follows it, and writes nothing back, where a body built before
+-- a fresh node's place has propagated would take its offset for a world place and rewrite its
+-- Transform. Under a body (a carrier's) it joins that body: weightless, so it moves nothing, and
+-- seeing kinematic bodies, as a kinematic carrier's sensor meets kinematic players.
+local SENSOR_TYPES = "DYNAMIC_DYNAMIC|DYNAMIC_KINEMATIC|DYNAMIC_STATIC|KINEMATIC_STATIC|KINEMATIC_KINEMATIC"
+-- What goes when it stops being a sensor; `collision_trigger`'s mod takes `ActiveCollisionTypes3d` with
+-- the trigger.
+local SENSOR_PARTS = { "collision_trigger", "Collider3d", "ColliderMassProperties3d" }
 app:add_systems(First, {
     Query[{ changed = { "zone" }, optional = { "collision_trigger" } }],
     Commands,
@@ -97,12 +105,16 @@ app:add_systems(First, {
         local cfg = z:get("zone")
         if polled(cfg) then
             if z:has("collision_trigger") then
-                commands:entity(z:id()):try_remove("collision_trigger", "Collider3d", "RigidBody3d")
+                commands:entity(z:id()):try_remove(table.unpack(SENSOR_PARTS))
             end
         else
-            commands:entity(z:id()):insert({ Collider3d = cfg.shape == "sphere" and { ball = { radius = cfg.radius } }
-                or { cuboid = { hx = cfg.size.x / 2, hy = cfg.size.y / 2, hz = cfg.size.z / 2 } } })
-            commands:entity(z:id()):insert_if_new({ RigidBody3d = "Fixed", collision_trigger = {} })
+            commands:entity(z:id()):insert({
+                Collider3d = cfg.shape == "sphere" and { ball = { radius = cfg.radius } }
+                    or { cuboid = { hx = cfg.size.x / 2, hy = cfg.size.y / 2, hz = cfg.size.z / 2 } },
+                ColliderMassProperties3d = { Density = 0 },
+                ActiveCollisionTypes3d = SENSOR_TYPES,
+            })
+            commands:entity(z:id()):insert_if_new({ collision_trigger = {} })
         end
     end
 end):in_set("zone/shape"):before("collision_trigger/init")
@@ -242,7 +254,7 @@ app:add_systems(First, {
     for _, e in ipairs(removed:iter()) do gone[#gone + 1] = e:id() end
     for _, z in ipairs(zones:iter_many(gone)) do
         if z:has("collision_trigger") then
-            commands:entity(z:id()):try_remove("collision_trigger", "Collider3d", "RigidBody3d")
+            commands:entity(z:id()):try_remove(table.unpack(SENSOR_PARTS))
         end
         if type(z:get("core/net/sync")) == "table" then
             commands:entity(z:id()):entry("core/net/sync"):and_modify(function(s)
