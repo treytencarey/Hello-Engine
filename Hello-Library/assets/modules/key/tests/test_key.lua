@@ -22,10 +22,11 @@
 --      holding a key itself gives it too
 --   K5b a lock needing two user keys keeps the first, given by one player, while the second is given
 --      by another, each once
---   K6 a lock needing two "duo" holders and a consumed red key: the key given first by one carrying
---      two, one used (its item gone, `source` its entry), no HUD words for the plate still missing,
---      closed until two stand on the plate, open, closed as one steps off, open again as it steps
---      back, the key still given; another such lock with the plate held first, the key given after
+--   K6 a lock needing two "duo" holders and a consumed red key: pressed by one carrying two with
+--      nobody on the plate, nothing given or used, both keys kept, its HUD "Needs duo"; still closed
+--      with two on the plate; pressed then, it opens and one key is used (its item gone, `source` its
+--      entry, no more HUD words); closed as one steps off, open again as it steps back, the key still
+--      given; another such lock with the plate held first, the key given after
 --   K7 the duo plate grants its key to each player on it; the node holds none
 --   K16 a player holding a role and a plate's grant keeps the role when it steps off the plate
 --   K17 a consumed plate grant: given, the player's entry gone while it stands there, spent; stepped
@@ -56,6 +57,10 @@
 --   K15 `zone/key` taken off the duo plate: the grant goes from the player on it
 --   K22 `zone` taken off the token plate: the grant goes from the player on it
 --   K19b a lock with a clip despawned: its door loses what it gave
+--   K23 a named lock with no sync table has one record (`key/lock/node`) of what clients must show:
+--       the plate lock closed with its words, open with none; the key lock given its key and open;
+--       one each after the hot reload; gone once `key/lock` is taken off, and once the lock is
+--       given a sync table
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local Net = require("modules/core/net/shared/net.lua")
@@ -90,10 +95,10 @@ app:add_systems(Startup, { World, Commands }, function(world, commands)
         return commands:spawn(c):id()
     end
     ids.late = lock({ needs = { { name = "beacon" } } }, { ["core/net/sync"] = { Transform = { authority = "server" } } })
-    ids.two = lock({ needs = { { name = "plate", n = 2 } } }, { ["interact/target"] = { prompt = "Open", locked = {} } })
-    ids.latch = lock({ needs = { { name = "plate", n = 2 } }, hold = "latch" })
+    ids.two = lock({ needs = { { name = "plate", n = 2 } } }, { Name = "zz_two", ["interact/target"] = { prompt = "Open", locked = {} } })
+    ids.latch = lock({ needs = { { name = "plate", n = 2 } }, hold = "latch" }, { Name = "zz_latch" })
     ids.red = lock({ needs = { { name = "red", by = "user", label = "the red key" } } },
-        { ["interact/target"] = { prompt = "Open", locked = {} } })
+        { Name = "zz_red", ["interact/target"] = { prompt = "Open", locked = {} } })
     ids.both = lock({ needs = { { name = "duo", n = 2 }, { name = "red", by = "user", consume = true } } })
     ids.after = lock({ needs = { { name = "duo", n = 2 }, { name = "red", by = "user", consume = true } } })
     ids.pair = lock({ needs = { { name = "pair", n = 2 } } })
@@ -168,6 +173,21 @@ local function entry(world, client_id, source)
     return k[source]
 end
 
+-- A named lock's records: the first, and how many there are.
+local function records(world, name)
+    local first, n = nil, 0
+    for _, r in ipairs(world:query({ with = { "key/lock/node" } })) do
+        local v = r:get("key/lock/node")
+        if v.name == name then first, n = first or v, n + 1 end
+    end
+    return first, n
+end
+
+local function node_says(v)
+    if v == nil then return "none" end
+    return string.format("open %s given %s words %s", tostring(v.open), table.concat(v.given or {}, ","), tostring(v.words))
+end
+
 local function speed(world, id) return (get(world, id, "animation/clip") or {}).speed end
 local function gave(world, id) return (get(world, id, "key/lock/clip/gave") or {}).lock end
 
@@ -230,6 +250,7 @@ step(after(0.3), function(world, commands)
         string.format("before %s, with it %s, after %s, pair %s", tostring(seen.late_closed), tostring(seen.late_open),
             tostring(open(world, "late")), tostring(open(world, "pair"))))
     seen.locked_closed = (get(world, ids.two, "interact/target").locked or {})["key/lock"]
+    seen.node_closed = records(world, "zz_two")
     seen.door_closed = speed(world, ids.door) == -0.5 and gave(world, ids.door) == ids.door_lock
         and ((get(world, ids.door, "animation/clip") or {}).clips or {}).zz_open == 1
     seen.hatch_closed = speed(world, ids.hatch) == -1 and gave(world, ids.hatch) == ids.hatch
@@ -240,6 +261,7 @@ end)
 step(after(1), function(world, commands)
     seen.two_open, seen.latch_open = open(world, "two"), open(world, "latch")
     seen.locked_open = (get(world, ids.two, "interact/target").locked or {})["key/lock"]
+    seen.node_open = records(world, "zz_two")
     seen.door_open = speed(world, ids.door)
     seen.hatch_open = speed(world, ids.hatch)
     seen.lever2_open = speed(world, ids.lever2)
@@ -307,6 +329,7 @@ step(after(0.3), function(world, commands)
             and player(world, 103):get("hud/message").n == 0 and open(world, "role"),
         string.format("open %s, given %s, used %d, role %s", tostring(open(world, "red")), tostring(given[1]), #used,
             tostring(open(world, "role"))))
+    seen.node_red = records(world, "zz_red")
     ids.spare = carry(commands, world, 103, "red")
     seen.two_keys_first = not open(world, "two_keys") and #(get(world, ids.two_keys, "key/lock/given") or {}) == 1
     carry(commands, world, 103, "green")
@@ -323,11 +346,11 @@ step(after(0.3), function(world, commands)
     press(commands, world, "both", 103)
 end)
 step(after(0.3), function(world, commands)
-    local u = used[1] or {}
-    seen.used = #used == 1 and (u.entity == ids.red_item or u.entity == ids.spare) and u.lock == ids.both
-        and u.name == "red" and u.source == "zz/item"
-    seen.item_gone = u.entity ~= nil and world:get_entity(u.entity) == nil
-    seen.hud_quiet = player(world, 103):get("hud/message").n == 0
+    -- Nobody on the plate: the key that is used up is not spent on a press that cannot open the lock.
+    local hud = player(world, 103):get("hud/message")
+    seen.held = #used == 0 and world:get_entity(ids.red_item) ~= nil and world:get_entity(ids.spare) ~= nil
+        and #(get(world, ids.both, "key/lock/given") or {}) == 0
+    seen.hud_words = hud.n == 1 and hud.text == "Needs duo"
     seen.both_closed = not open(world, "both")
     move(commands, player(world, 101), 30, 0)
 end)
@@ -339,9 +362,19 @@ end)
 step(after(1), function(world, commands)
     seen.duo_two = (entry(world, 102, src("duo")) or {})[1]
     seen.duo_node = get(world, ids.duo, "key")
-    seen.both_open = open(world, "both")
+    seen.both_shut_keyless = not open(world, "both")
     seen.after_closed = not open(world, "after")
     seen.role_and_duo = (entry(world, 102, "zz/role") or {})[1] == "role" and seen.duo_two == "duo"
+    press(commands, world, "both", 103)
+end)
+step(after(0.3), function(world, commands)
+    -- Both on the plate: the press opens the lock, so it spends the key.
+    local u = used[1] or {}
+    seen.used = #used == 1 and (u.entity == ids.red_item or u.entity == ids.spare) and u.lock == ids.both
+        and u.name == "red" and u.source == "zz/item"
+    seen.item_gone = u.entity ~= nil and world:get_entity(u.entity) == nil
+    seen.hud_once = player(world, 103):get("hud/message").n == 1
+    seen.both_open = open(world, "both")
     move(commands, player(world, 102), 0, 5)
 end)
 step(after(1), function(world, commands)
@@ -361,13 +394,16 @@ step(after(0.3), function(world, commands)
         seen.duo_one == "duo" and seen.duo_two == "duo" and seen.duo_node == nil,
         string.format("one %s, two %s, node %s", tostring(seen.duo_one), tostring(seen.duo_two), tostring(seen.duo_node)))
     local given = get(world, ids.both, "key/lock/given") or {}
-    suite.assert_test("K6_plates_and_a_consumed_key_in_either_order",
-        seen.used and seen.item_gone and seen.hud_quiet and seen.both_closed and not seen.both_one and seen.both_open
+    suite.assert_test("K6_a_consumed_key_is_spent_only_by_the_press_that_opens",
+        seen.held and seen.hud_words and seen.both_closed and not seen.both_one and seen.both_shut_keyless
+            and seen.used and seen.item_gone and seen.hud_once and seen.both_open
             and not seen.both_off and seen.both_again and given[1] == "red" and seen.after_closed and open(world, "after")
             and #used == 2 and world:get_entity(ids.red_item) == nil and world:get_entity(ids.spare) == nil,
-        string.format("used %s gone %s quiet %s; closed %s, one on %s, two on %s, one off %s, back %s; the other: before %s, after %s, used %d",
-            tostring(seen.used), tostring(seen.item_gone), tostring(seen.hud_quiet), tostring(seen.both_closed),
-            tostring(seen.both_one), tostring(seen.both_open), tostring(seen.both_off), tostring(seen.both_again),
+        string.format("held %s words %s; closed %s, one on %s, two on keyless %s; pressed: used %s gone %s hud once %s open %s;"
+            .. " one off %s, back %s; the other: before %s, after %s, used %d",
+            tostring(seen.held), tostring(seen.hud_words), tostring(seen.both_closed), tostring(seen.both_one),
+            tostring(seen.both_shut_keyless), tostring(seen.used), tostring(seen.item_gone), tostring(seen.hud_once),
+            tostring(seen.both_open), tostring(seen.both_off), tostring(seen.both_again),
             tostring(seen.after_closed), tostring(open(world, "after")), #used))
     move(commands, player(world, 101), 30, -10)
 end)
@@ -432,6 +468,11 @@ step(after(1.5), function(world, commands)
             and (sync["key/lock/open"] or {}).authority == "server" and type(get(world, ids.two, "core/net/sync")) ~= "table"
             and type(get(world, ids.pair_holder, "core/net/sync")) ~= "table" and (isync.key or {}).authority == "server",
         string.format("lock %s, item %s", tostring((sync["key/lock"] or {}).authority), tostring((isync.key or {}).authority)))
+    local _, n_two = records(world, "zz_two")
+    local red, n_red = records(world, "zz_red")
+    seen.nodes_reloaded = n_two == 1 and n_red == 1 and red.open and (red.given or {})[1] == "red"
+    seen.nodes_reloaded_says = string.format("two %d, red %d %s", n_two, n_red, node_says(red))
+    seen.node_latch = records(world, "zz_latch")
     commands:entity(ids.two):remove("key/lock")
     commands:entity(ids.blue):remove("key")
     commands:entity(ids.latch):insert({ ["core/net/sync"] = {} })
@@ -457,6 +498,16 @@ step(after(0.5), function(world, commands)
             and (lever.clips or {}).zz_pull == 1 and speed(world, ids.late_door) == 1,
         string.format("door %s, hatch %s, lever %s", tostring(get(world, ids.door, "animation/clip")),
             tostring(get(world, ids.hatch, "animation/clip")), tostring((lever.clips or {}).zz_pull)))
+    local c, o, r = seen.node_closed, seen.node_open, seen.node_red
+    local _, n_two = records(world, "zz_two")
+    local _, n_latch = records(world, "zz_latch")
+    suite.assert_test("K23_a_named_map_lock_keeps_one_record_of_what_clients_show",
+        c ~= nil and not c.open and c.words == "Needs plate" and #(c.given or {}) == 0
+            and o ~= nil and o.open and o.words == nil
+            and r ~= nil and r.open and (r.given or {})[1] == "red" and r.words == nil
+            and seen.nodes_reloaded and seen.node_latch ~= nil and n_two == 0 and n_latch == 0,
+        string.format("closed %s; open %s; red %s; reloaded %s; latch before %s; after: two %d, latch %d",
+            node_says(c), node_says(o), node_says(r), seen.nodes_reloaded_says, node_says(seen.node_latch), n_two, n_latch))
     commands:entity(ids.late):insert({ ["interact/target"] = { prompt = "Open", locked = {} } })
 end)
 step(after(0.3), function(world, commands)

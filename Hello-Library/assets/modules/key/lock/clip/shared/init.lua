@@ -15,9 +15,10 @@
 -- with no `animation/clip` is given `animation/clip = { clips = { [clip] = 1 } }` and marked; a
 -- changed `clip` gives the new one; a marked root no lock uses loses both. A root whose
 -- `animation/clip` is its own is never given or taken. Given at `speed` while the lock is open and
--- `-speed` while closed; a client has no `key/lock/open` (the lock is the server's), so it gives the
--- clip closed, and `animation/clip`'s client half then puts the server's speed and time on the root
--- from the server's record of it, a late joiner's too. The speed after that is the server half's.
+-- `-speed` while closed. On a client `key/lock/open` is only a copy, put there from the server's
+-- record by `key/lock`'s client half and maybe not yet, so `animation/clip`'s client half then puts
+-- the server's speed and time on the root from the server's record of it, a late joiner's too.
+-- The speed after that is the server half's.
 -- A root whose player arrives late is readied then.
 
 local Root = require("modules/key/lock/clip/shared/root.lua")

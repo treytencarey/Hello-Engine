@@ -111,9 +111,12 @@ end):in_set("key/lock/open"):run_if({
 end)
 
 -- A press on a lock with a user-need: each such need not given yet, held by the presser or an entity
--- below it, is given and stays; a consumed one is said used, for its holder's mod to use it up. A
--- press that gives nothing while a user-need is missing puts the words on the presser's HUD, where it
--- has one.
+-- below it, is offered. A kept key is given and stays. A key that is used up is given only by a press
+-- that opens the lock, every other need met with what this press gives, and is then said used, for
+-- its holder's mod to use it up; on any other press its holder keeps it. A press that gives nothing,
+-- or holds a key back, puts the first missing need's words on the presser's HUD, where it has one:
+-- counted as if every key offered were given, so they name what the presser lacks (the plate, not the
+-- key in its hand).
 app:add_observer(On["interact/pressed"], {
     Query[{ with = { "key/lock" }, optional = { "key/lock/given" } }],
     Query[{ with = { "key" } }],
@@ -127,29 +130,43 @@ app:add_observer(On["interact/pressed"], {
     for _, name in ipairs(lock:has("key/lock/given") and lock:get("key/lock/given") or {}) do given[#given + 1] = name end
     local mine = holders:iter_many({ event.by })
     for _, h in ipairs(holders:iter_many(holders:iter_descendants(event.by))) do mine[#mine + 1] = h end
-    local gave = false
+
+    -- What this press offers: each user-need not given yet, from the first of the presser's holders
+    -- that holds it.
+    local offered = {}
     for _, need in ipairs(cfg.needs or {}) do
         if need.by == "user" and not listed(given, need.name) then
             for _, h in ipairs(mine) do
                 local source = names(h)[need.name]
                 if source ~= nil then
-                    given[#given + 1] = need.name
-                    gave = true
-                    if need.consume then
-                        commands:trigger("key/used", { entity = h:id(), lock = lock:id(), name = need.name, source = source })
-                    end
+                    offered[#offered + 1] = { need = need, holder = h, source = source }
                     break
                 end
             end
         end
     end
-    if gave then
-        commands:entity(lock:id()):insert({ ["key/lock/given"] = given })
-        return
+
+    -- Would the lock open with all of it given? The same question the open system asks.
+    local all = {}
+    for _, name in ipairs(given) do all[#all + 1] = name end
+    for _, o in ipairs(offered) do all[#all + 1] = o.need.name end
+    local missing = first_missing(cfg, all, counted(holders))
+
+    local gave, held = false, false
+    for _, o in ipairs(offered) do
+        if missing == nil or not o.need.consume then
+            given[#given + 1] = o.need.name
+            gave = true
+            if o.need.consume then
+                commands:trigger("key/used", { entity = o.holder:id(), lock = lock:id(), name = o.need.name, source = o.source })
+            end
+        else
+            held = true
+        end
     end
-    local missing = first_missing(cfg, given, counted(holders))
+    if gave then commands:entity(lock:id()):insert({ ["key/lock/given"] = given }) end
     local hud = messages:iter_many_mut({ event.by })[1]
-    if missing ~= nil and hud ~= nil then
+    if missing ~= nil and (held or not gave) and hud ~= nil then
         local m = hud:get_mut("hud/message")
         m.text = words(cfg, missing)
         m.n = (m.n or 0) + 1
@@ -204,3 +221,74 @@ app:add_systems(First, {
         end
     end
 end):in_set("key/lock/removed")
+
+-- A map's lock reaches clients through its record. A map's node is each side's own copy and syncs
+-- nothing, so what the server decides about it (open, what was given, the words in its target)
+-- is kept in one record per named lock with no sync table of its own:
+--
+-- key/lock/node = { name, open, given = { "<name>", ... }, words = "<text>" | nil }
+--
+-- spawned here, synced to every client, `core/script/owner = false` so it outlives a reload of this
+-- half; written when the lock's state differs from it, gone when no such lock of that name stands.
+-- The client half puts it on its own copy of the node of that name. A replicated lock (one with a
+-- `core/net/sync` table) syncs its own components instead and has no record.
+local function node_value(lock)
+    local t = lock:has("interact/target") and lock:get("interact/target") or nil
+    local given = {}
+    for _, name in ipairs(lock:has("key/lock/given") and lock:get("key/lock/given") or {}) do given[#given + 1] = name end
+    return {
+        name = lock:get("Name").name,
+        open = lock:has("key/lock/open"),
+        given = given,
+        words = t and (t.locked or {})["key/lock"] or nil,
+    }
+end
+
+local function same_node(a, b)
+    if a.name ~= b.name or a.open ~= b.open or a.words ~= b.words or #(a.given or {}) ~= #b.given then return false end
+    for i, name in ipairs(b.given) do
+        if a.given[i] ~= name then return false end
+    end
+    return true
+end
+
+app:add_systems(PostUpdate, {
+    Query[{ with = { "key/lock", "Name" }, optional = { "key/lock/given", "key/lock/open", "interact/target", "core/net/sync" } }],
+    Query[{ with = { "key/lock/node" } }],
+    Commands,
+}, function(locks, records, commands)
+    local held = {}
+    for _, r in ipairs(records:iter()) do held[r:get("key/lock/node").name] = r end
+    local standing = {}
+    for _, lock in ipairs(locks:iter()) do
+        if type(lock:get("core/net/sync")) ~= "table" then
+            local value = node_value(lock)
+            if not standing[value.name] then
+                standing[value.name] = true
+                local r = held[value.name]
+                if r == nil then
+                    commands:spawn({
+                        ["key/lock/node"] = value,
+                        ["core/net/sync"] = { ["key/lock/node"] = { authority = "server" } },
+                        ["core/script/owner"] = false,
+                    })
+                elseif not same_node(r:get("key/lock/node"), value) then
+                    commands:entity(r:id()):insert({ ["key/lock/node"] = value })
+                end
+            end
+        end
+    end
+    for name, r in pairs(held) do
+        if not standing[name] then commands:entity(r:id()):despawn() end
+    end
+end):in_set("key/lock/node"):run_if({
+    Query[{
+        ["or"] = {
+            added = { "key/lock", "key/lock/open", "Name", "core/net/sync" },
+            changed = { "key/lock", "key/lock/given", "interact/target", "Name", "core/net/sync" },
+            removed = { "key/lock", "key/lock/open", "Name" },
+        },
+    }],
+}, function(touched)
+    return not touched:is_empty()
+end)
