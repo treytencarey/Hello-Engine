@@ -9,10 +9,12 @@
 -- }
 --
 -- collider/status = {
---     state = <"building" while any carrier under the root is not built, else "done">,
+--     state = <"building" while any carrier under the root is not built, or nodes of its scene
+--              still wait for their components (`gltf/mod_registry/waiting`), else "done">,
 -- }
 
--- A despawned carrier's root can't be read, so a removal looks at every root with a status.
+-- A despawned carrier's root can't be read, so a removal looks at every root with a status. A node
+-- that waits may carry a collider nothing here knows of yet.
 app:add_systems(Update, {
     Query[{
         ["or"] = {
@@ -20,10 +22,14 @@ app:add_systems(Update, {
             changed = { "collider" },
         },
     }],
-    Query[{ removed = { "collider" } }],
+    Query[{
+        ["or"] = {
+            removed = { "collider", "gltf/mod_registry/waiting" },
+        },
+    }],
     Query[{
         with = { "SceneRoot" },
-        optional = { Mut["collider/status"] },
+        optional = { Mut["collider/status"], "gltf/mod_registry/waiting" },
     }],
     Query[{ with = { "SceneRoot", "collider/status" } }],
     Query[{ with = { "collider" } }],
@@ -47,7 +53,10 @@ app:add_systems(Update, {
         local under = carriers:iter_descendants(root:id())
         table.insert(under, 1, root:id())
         local found = carriers:iter_many(under)
-        local state = #found > 0 and "done" or nil
+        local state = nil
+        if #found > 0 then
+            state = root:has("gltf/mod_registry/waiting") and "building" or "done"
+        end
         for _, carrier in ipairs(found) do
             local c = carrier:get("collider")
             if c.built ~= true then

@@ -16,6 +16,15 @@
 -- G7 taken off a carrier that stays: the nodes stay, and their extras' components go
 -- G8 the mod's file is edited (hot reload): the main scene's nodes keep their components, and
 --    fx_box still has one box
+--
+-- Scenes of 2000 nodes, more than a frame has time for (zz_many.gltf, written here):
+-- G9 they get their components over many frames, twenty nodes at most in one, each node once,
+--    and nothing is left waiting; in frames whose time is spent, still ten and no more than one over
+-- G10 a hot reload midway: every node has its component, and none that waited is done twice
+-- G11 taken off midway: the nodes stay, none has a component, none waits
+-- G12 the scene despawned midway: nothing is left of it
+-- G13 the file exported again midway: every new node has what the new file names
+-- G14 a node's extras changed in place midway: it gets the new key, and the others still get theirs
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -28,6 +37,20 @@ local T = suite.assert_test
 local SOURCE = read_file_bytes("assets/modules/gltf/mod_registry/tests/fixtures/markers.glb")
 local COPY = "modules/gltf/mod_registry/tests/fixtures/zz_markers_copy.glb"
 write_file_bytes("assets/" .. COPY, SOURCE)
+
+local MANY = "modules/gltf/mod_registry/tests/fixtures/zz_many.gltf"
+local function write_many(key)
+    local nodes, roots = {}, {}
+    for i = 1, 2000 do
+        nodes[i] = string.format('{"name":"n%d","extras":{"%s":"{\\"i\\": %d}"}}', i, key, i)
+        roots[i] = tostring(i - 1)
+    end
+    write_file_bytes("assets/" .. MANY, '{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[' .. table.concat(roots, ",")
+        .. ']}],"nodes":[' .. table.concat(nodes, ",") .. "]}")
+end
+write_many("fx/many")
+local MOD = "assets/modules/gltf/mod_registry/init.lua"
+local MOD_SOURCE = read_file_bytes(MOD)
 
 app:add_systems(Startup, { Commands, Res[AssetServer] }, function(commands, asset_server)
     commands:spawn({ ["core/world/net"] = { mode = "server" }, ["core/net/sync"] = false })
@@ -108,11 +131,62 @@ end
 
 local phase, clock, frames = "wait", 0, 0
 local first_start
+local reload_left = 0
+
+-- The frames in which nodes got `fx/many`, how many in each, and every write of it.
+local landed, writes = {}, 0
+app:add_systems(Update, {
+    Query[{ added = { "fx/many" } }],
+    Query[{ changed = { "fx/many" } }],
+}, function(added, changed)
+    if not added:is_empty() then landed[#landed + 1] = #added:iter() end
+    writes = writes + #changed:iter()
+end):in_set("zz/gltf_suite_landed")
+
+-- Spends the frame's time ahead of the mod.
+app:add_systems(First, {}, function()
+    if phase == "busy" then
+        local from = os.clock()
+        repeat until os.clock() - from > 0.01
+    end
+end):in_set("zz/gltf_suite_hog"):before("gltf/mod_registry/apply")
+
+-- How many nodes of the many still wait, or nil when nothing waits.
+local function waiting(world)
+    local r = root(world, "many")
+    local row = r and world:query({ iter_many = { r:id() }, with = { "gltf/mod_registry/waiting" } })[1]
+    return row and #row:get("gltf/mod_registry/waiting").nodes
+end
+
+local function count(world, name) return #world:query({ with = { name } }) end
+
+local function all_landed()
+    local sum, least, most = 0, math.huge, 0
+    for i, n in ipairs(landed) do
+        sum, most = sum + n, math.max(most, n)
+        if i < #landed then least = math.min(least, n) end
+    end
+    return sum, least, most
+end
+
+local function clean()
+    os.remove("assets/" .. COPY)
+    os.remove("assets/" .. MANY)
+end
 
 app:add_systems(Update, { World, Commands, Res[AssetServer] }, function(world, commands, asset_server)
     clock = clock + (world:delta_time() or 0)
     frames = frames + 1
     local function step(next_phase) phase, clock, frames = next_phase, 0, 0 end
+    local function spawn_many()
+        landed, writes = {}, 0
+        commands:spawn({
+            ["zz/root"] = { name = "many" },
+            SceneRoot = asset_server:load(MANY .. "#Scene0"),
+            Transform = {},
+            ["gltf/mod_registry"] = {},
+        })
+    end
 
     -- Bevy's watcher reports the copy's creation a moment later, and a scene loaded by then
     -- would respawn once.
@@ -211,14 +285,107 @@ app:add_systems(Update, { World, Commands, Res[AssetServer] }, function(world, c
             start:has("player/spawner/point") and box:has("collider/bb") and floor:has("collider/mesh")
                 and scene:has("fx/look") and boxes == 1,
             "boxes=" .. boxes)
-        os.remove("assets/" .. COPY)
+        spawn_many()
+        step("many")
+
+    elseif (phase == "many" or phase == "busy") and #landed > 0 and waiting(world) == nil then
+        local sum, least, most = all_landed()
+        local seen = string.format("%d nodes over %d frames, %d to %d in each, %d writes", sum, #landed, least, most, writes)
+        T("G9_" .. phase .. "_each_node_once", sum == 2000 and writes == 2000 and count(world, "fx/many") == 2000, seen)
+        if phase == "many" then
+            T("G9_many_twenty_at_most_in_a_frame", least >= 10 and most <= 20, seen)
+        else
+            T("G9_busy_ten_in_a_frame_with_no_time_left", least >= 10 and most <= 11, seen)
+        end
+        commands:entity(root(world, "many"):id()):despawn()
+        step(phase == "many" and "between" or "between_reload")
+
+    elseif phase == "between" and clock > 0.3 then
+        spawn_many()
+        step("busy")
+
+    elseif phase == "between_reload" and clock > 0.3 then
+        reloaded = {}
+        spawn_many()
+        step("reload_midway")
+
+    elseif phase == "reload_midway" and (waiting(world) or 2000) < 1900 then
+        -- Other bytes than G8's: the watcher skips what it has seen.
+        write_file_bytes(MOD, MOD_SOURCE .. "\n-- reloaded midway\n")
+        step("reloading_midway")
+
+    elseif phase == "reloading_midway" and was_reloaded("gltf/mod_registry/init.lua") then
+        reload_left = waiting(world) or 0
+        step("reloaded_midway")
+
+    elseif phase == "reloaded_midway" and clock > 0.3 and waiting(world) == nil then
+        T("G10_the_reload_came_midway", reload_left > 100, reload_left .. " were left")
+        T("G10_every_node_has_its_component", count(world, "fx/many") == 2000, count(world, "fx/many") .. " have it")
+        T("G10_none_that_waited_is_done_twice", writes < 4000 - reload_left / 2, writes .. " writes, " .. reload_left .. " were left")
+        commands:entity(root(world, "many"):id()):despawn()
+        step("between_off")
+
+    elseif phase == "between_off" and clock > 0.3 then
+        write_file_bytes(MOD, MOD_SOURCE)
+        spawn_many()
+        step("off")
+
+    elseif phase == "off" and (waiting(world) or 2000) < 1700 then
+        T("G11_some_had_theirs", count(world, "fx/many") > 0, "none")
+        commands:entity(root(world, "many"):id()):remove("gltf/mod_registry")
+        step("offed")
+
+    elseif phase == "offed" and clock > 0.5 then
+        local below = world:descendants(root(world, "many"):id())
+        local there = #world:query({ iter_many = below, with = { "GltfExtras" } })
+        T("G11_taken_off_midway_the_nodes_stay_with_no_component", there == 2000 and count(world, "fx/many") == 0,
+            there .. " nodes, " .. count(world, "fx/many") .. " have it")
+        T("G11_none_waits", waiting(world) == nil, tostring(waiting(world)))
+        commands:entity(root(world, "many"):id()):despawn()
+        spawn_many()
+        step("gone")
+
+    elseif phase == "gone" and #landed > 5 then
+        T("G12_some_still_wait", (waiting(world) or 0) > 0, "none")
+        commands:entity(root(world, "many"):id()):despawn()
+        step("went")
+
+    elseif phase == "went" and clock > 0.5 then
+        T("G12_despawned_midway_nothing_is_left", count(world, "fx/many") == 0 and count(world, "gltf/mod_registry/waiting") == 0,
+            count(world, "fx/many") .. " have it")
+        spawn_many()
+        step("export")
+
+    elseif phase == "export" and (waiting(world) or 2000) < 1700 then
+        write_many("fx/more")
+        step("exported")
+
+    elseif phase == "exported" and count(world, "fx/more") == 2000 and waiting(world) == nil then
+        T("G13_exported_again_midway_the_new_nodes_have_theirs", count(world, "fx/many") == 0,
+            count(world, "fx/many") .. " of the old")
+        commands:entity(root(world, "many"):id()):despawn()
+        spawn_many()
+        step("edit")
+
+    elseif phase == "edit" and (waiting(world) or 2000) < 1700 then
+        local row = world:query({ iter_many = { root(world, "many"):id() }, with = { "gltf/mod_registry/waiting" } })[1]
+        local list = row:get("gltf/mod_registry/waiting").nodes
+        commands:entity(list[#list]):insert({ GltfExtras = { value = '{"fx/more": {"i": 0}, "fx/other": {"k": 3}}' } })
+        step("edited")
+
+    elseif phase == "edited" and clock > 0.3 and waiting(world) == nil then
+        T("G14_edited_midway_it_gets_the_new_key_and_the_others_theirs",
+            count(world, "fx/more") == 2000 and count(world, "fx/other") == 1,
+            count(world, "fx/more") .. " have it, " .. count(world, "fx/other") .. " the new key")
+        clean()
         phase = "done"
         suite.finish("GltfModRegistrySuite")
     end
 
     if phase ~= "done" and clock > 15 then
         T("G0_reached_" .. phase, false, "stuck for 15 s")
-        os.remove("assets/" .. COPY)
+        write_file_bytes(MOD, MOD_SOURCE)
+        clean()
         phase = "done"
         suite.finish("GltfModRegistrySuite")
     end
