@@ -28,9 +28,11 @@ app:add_systems(Update, {
         with = { "collider/bb", Mut["collider"] },
         optional = { "SceneRoot", "Children" },
     }],
+    -- A mesh drawn only from afar (`VisibilityRange` starting past 0, as a far level of `lod/auto` or
+    -- `lod/range` is) is never what is touched: the box is the nearest one's.
     Query[{
         with = { "Mesh3d", "Aabb" },
-        optional = { "Children" },
+        optional = { "Children", "VisibilityRange" },
     }],
     Query[{ with = { "collider/bb/shape" } }],
     Commands,
@@ -48,20 +50,55 @@ app:add_systems(Update, {
                 for _, old in ipairs(shapes:iter_many(prim:get("Children") or {})) do
                     commands:entity(old:id()):despawn()
                 end
-                local aabb = prim:get("Aabb")
-                local half = aabb.half_extents
-                commands:spawn({
-                    Transform = { translation = { x = aabb.center.x, y = aabb.center.y, z = aabb.center.z } },
-                    Collider3d = Collider.cuboid(half.x, half.y, half.z),
-                    ["collider/bb/shape"] = {},
-                    ChildOf = prim:id(),
-                })
+                local range = prim:get("VisibilityRange")
+                if range == nil or range.start_margin.start <= 0 then
+                    local aabb = prim:get("Aabb")
+                    local half = aabb.half_extents
+                    commands:spawn({
+                        Transform = { translation = { x = aabb.center.x, y = aabb.center.y, z = aabb.center.z } },
+                        Collider3d = Collider.cuboid(half.x, half.y, half.z),
+                        ["collider/bb/shape"] = {},
+                        ChildOf = prim:id(),
+                    })
+                end
             end
             e:get_mut("collider").built = true
             spent = budget:over_budget()
         end
     end
 end):in_set("collider/bb/build"):before("collider/status")
+
+-- A range written on a primitive after the carrier was built (`lod/range` writing a far level's once
+-- the build has run, or taking it off) builds the carrier again when it changes what has a box: a
+-- primitive drawn only from afar with one, or one drawn from up close without. Before the build, so a
+-- box the build spawns this frame is there to be seen next frame.
+app:add_systems(Update, {
+    Query[{
+        ["or"] = {
+            changed = { "VisibilityRange" },
+            removed = { "VisibilityRange" },
+        },
+        with = { "Mesh3d", "Aabb" },
+        optional = { "VisibilityRange", "Children" },
+    }],
+    Query[{ with = { "collider/bb", "collider" } }],
+    Query[{ with = { "collider/bb/shape" } }],
+    Commands,
+}, function(prims, carriers, shapes, commands)
+    for _, prim in ipairs(prims:iter()) do
+        local range = prim:get("VisibilityRange")
+        local far = range ~= nil and range.start_margin.start > 0
+        if far == (#shapes:iter_many(prim:get("Children") or {}) > 0) then
+            local up = carriers:iter_ancestors(prim:id())
+            table.insert(up, 1, prim:id())
+            for _, carrier in ipairs(carriers:iter_many(up)) do
+                if carrier:get("collider").built then
+                    commands:entity(carrier:id()):insert({ collider = { built = false } })
+                end
+            end
+        end
+    end
+end):in_set("collider/bb/ranged"):before("collider/bb/build")
 
 -- A carrier that holds a SceneRoot builds once its scene has spawned, and again after a
 -- re-export respawns it.

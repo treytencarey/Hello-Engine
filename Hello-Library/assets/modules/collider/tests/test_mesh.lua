@@ -10,6 +10,10 @@
 --    shape, built, the ball still on it
 -- M4 a re-export builds the new slab: one shape in all, on the new node, the ball still on it
 -- M5 removing `collider/mesh` takes the shape and the base: the ball falls through, the mesh stays
+-- M6 put back on a slab drawn only from afar (its `VisibilityRange` starting past 0), it builds no
+--    shape; with the range starting at 0, it builds one
+-- M7 a range written after the build: one that changes nothing builds nothing, moved past 0 it takes
+--    the shape, taken off it builds it again
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -72,7 +76,7 @@ app:add_systems(Update, { MessageReader["core/hot_reload/file_changed"] }, funct
 end):in_set("zz/mesh_suite_reloads")
 
 local phase, clock, frames = "wait", 0, 0
-local first_floor
+local first_floor, kept
 
 app:add_systems(Update, { World, Commands, Res[AssetServer] }, function(world, commands, asset_server)
     clock = clock + (world:delta_time() or 0)
@@ -151,6 +155,50 @@ app:add_systems(Update, { World, Commands, Res[AssetServer] }, function(world, c
         T("M5_the_ball_falls_through", ball_y(world) < -2, string.format("ball y %.3f", ball_y(world)))
         T("M5_the_mesh_stays", #world:query({ iter_many = world:descendants(floor:id()), with = { "Mesh3d" } }) == 1,
             "mesh gone")
+        local prim = world:query({ iter_many = world:descendants(floor:id()), with = { "Mesh3d" } })[1]
+        commands:entity(prim:id()):insert({ VisibilityRange = { start_margin = { start = 5, ["end"] = 6 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+        commands:entity(floor:id()):insert({ ["collider/mesh"] = {} })
+        step("far")
+
+    elseif phase == "far" and built(floor_node(world)) and clock > 1 then
+        local floor = floor_node(world)
+        T("M6_a_slab_drawn_only_from_afar_gets_no_shape", #shapes_under(world, floor) == 0,
+            "shapes " .. #shapes_under(world, floor))
+        local prim = world:query({ iter_many = world:descendants(floor:id()), with = { "Mesh3d" } })[1]
+        commands:entity(prim:id()):insert({ VisibilityRange = { start_margin = { start = 0, ["end"] = 1 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+        commands:entity(floor:id()):insert({ ["collider/mesh"] = {} })
+        step("near")
+
+    elseif phase == "near" and built(floor_node(world)) and clock > 1 then
+        local floor = floor_node(world)
+        T("M6_drawn_from_up_close_it_gets_one", #shapes_under(world, floor) == 1,
+            "shapes " .. #shapes_under(world, floor))
+        kept = shapes_under(world, floor)[1] and tostring(shapes_under(world, floor)[1]:id())
+        local prim = world:query({ iter_many = world:descendants(floor:id()), with = { "Mesh3d" } })[1]
+        commands:entity(prim:id()):insert({ VisibilityRange = { start_margin = { start = 0, ["end"] = 1 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+        step("same")
+
+    elseif phase == "same" and clock > 1 then
+        local floor = floor_node(world)
+        local shapes = shapes_under(world, floor)
+        T("M7_a_range_that_changes_nothing_builds_nothing", #shapes == 1 and tostring(shapes[1]:id()) == kept,
+            "shapes " .. #shapes)
+        local prim = world:query({ iter_many = world:descendants(floor:id()), with = { "Mesh3d" } })[1]
+        commands:entity(prim:id()):insert({ VisibilityRange = { start_margin = { start = 5, ["end"] = 6 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+        step("farther")
+
+    elseif phase == "farther" and clock > 1 then
+        local floor = floor_node(world)
+        T("M7_a_range_moved_past_0_after_the_build_takes_the_shape", #shapes_under(world, floor) == 0,
+            "shapes " .. #shapes_under(world, floor))
+        local prim = world:query({ iter_many = world:descendants(floor:id()), with = { "Mesh3d" } })[1]
+        commands:entity(prim:id()):remove("VisibilityRange")
+        step("unranged")
+
+    elseif phase == "unranged" and clock > 1 then
+        local floor = floor_node(world)
+        T("M7_a_range_taken_off_after_the_build_builds_it_again", #shapes_under(world, floor) == 1,
+            "shapes " .. #shapes_under(world, floor))
         os.remove("assets/" .. COPY)
         phase = "done"
         suite.finish("ColliderMeshSuite")

@@ -12,6 +12,10 @@
 -- B4 a changed config, and a reload of the mod's file, each build it again exactly once
 -- B5 removing `collider/bb` takes the shape and the base
 -- B6 put on an entity that carries a loaded SceneRoot, it boxes every primitive of that scene
+-- B7 a primitive drawn only from afar (its `VisibilityRange` starting past 0) gets no box, and one
+--    drawn from up close keeps its own
+-- B8 a range written after the build: one that changes nothing builds nothing, one moved to 0
+--    boxes its primitive, one moved past 0 takes its box, and one taken off boxes it again
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -24,7 +28,7 @@ local T = suite.assert_test
 
 local FIXTURE = "modules/gltf/mod_registry/tests/fixtures/markers.glb#Scene0"
 
-local root, direct, ball
+local root, direct, ball, near_prim, far_prim, kept
 
 app:add_systems(Startup, { Commands, Res[AssetServer] }, function(commands, asset_server)
     commands:spawn({ ["core/world/net"] = { mode = "server" }, ["core/net/sync"] = false })
@@ -146,9 +150,46 @@ app:add_systems(Update, { World, Commands }, function(world, commands)
             local shapes = shapes_under(world, direct)
             T("B6_a_scene_carrier_boxes_every_primitive", #prims == 2 and #shapes == #prims,
                 "shapes " .. #shapes .. " primitives " .. #prims)
-            phase = "done"
-            suite.finish("ColliderBbSuite")
+            near_prim, far_prim = prims[2]:id(), prims[1]:id()
+            commands:entity(far_prim):insert({ VisibilityRange = { start_margin = { start = 5, ["end"] = 6 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+            commands:entity(near_prim):insert({ VisibilityRange = { start_margin = { start = 0, ["end"] = 1 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+            commands:entity(direct):insert({ ["collider/bb"] = {} })
+            step("ranged")
         end
+
+    elseif phase == "ranged" and clock > 1 then
+        local shapes = shapes_under(world, direct)
+        T("B7_only_the_primitive_drawn_up_close_is_boxed", #shapes == 1 and tostring(shapes[1]:get("ChildOf")) == tostring(near_prim),
+            "shapes " .. #shapes)
+        kept = shapes[1] and tostring(shapes[1]:id())
+        commands:entity(near_prim):insert({ VisibilityRange = { start_margin = { start = 0, ["end"] = 1 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+        step("same")
+
+    elseif phase == "same" and clock > 1 then
+        local shapes = shapes_under(world, direct)
+        T("B8_a_range_that_changes_nothing_builds_nothing", #shapes == 1 and tostring(shapes[1]:id()) == kept,
+            "shapes " .. #shapes)
+        commands:entity(far_prim):insert({ VisibilityRange = { start_margin = { start = 0, ["end"] = 1 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+        step("nearer")
+
+    elseif phase == "nearer" and clock > 1 then
+        local shapes = shapes_under(world, direct)
+        T("B8_a_range_moved_to_0_after_the_build_boxes_its_primitive", #shapes == 2, "shapes " .. #shapes)
+        commands:entity(near_prim):insert({ VisibilityRange = { start_margin = { start = 5, ["end"] = 6 }, end_margin = { start = 100, ["end"] = 101 }, use_aabb = false } })
+        step("farther")
+
+    elseif phase == "farther" and clock > 1 then
+        local shapes = shapes_under(world, direct)
+        T("B8_a_range_moved_past_0_after_the_build_takes_its_box", #shapes == 1 and tostring(shapes[1]:get("ChildOf")) == tostring(far_prim),
+            "shapes " .. #shapes)
+        commands:entity(near_prim):remove("VisibilityRange")
+        step("unranged")
+
+    elseif phase == "unranged" and clock > 1 then
+        local shapes = shapes_under(world, direct)
+        T("B8_a_range_taken_off_after_the_build_boxes_it_again", #shapes == 2, "shapes " .. #shapes)
+        phase = "done"
+        suite.finish("ColliderBbSuite")
     end
 
     if phase ~= "done" and clock > 15 then
