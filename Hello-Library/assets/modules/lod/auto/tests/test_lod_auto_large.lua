@@ -15,6 +15,8 @@
 --   A18 the same with `texture/mipmaps` at work beside it, a new batch of heavy meshes landing with
 --       it: both mods' systems together under 33 ms in every frame and 12 ms a frame on average,
 --       every texture given levels and every new copy levels (prints both)
+--   A19 each mod's done line counted what it did: lod/auto's 12 meshes after A17, 24 after A18,
+--       none left without levels; texture/mipmaps' every texture
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -135,6 +137,10 @@ local function sample(store, groups)
     stats.frames, stats.sum, stats.longest = stats.frames + 1, stats.sum + ms, math.max(stats.longest, ms)
 end
 
+local function finished_of(work)
+    local w = work and work:get()
+    return w and w.finished
+end
 local function lod_idle(work)
     local w = work and work:get()
     return w ~= nil and w.job == nil and w.look == nil and not w.dirty
@@ -192,6 +198,9 @@ app:add_systems(Update, {
             T("A17_every_heavy_copy_gets_levels", done, ("%d of 36 copies with levels"):format(heavy_with_levels(world, "zz/lod_large_heavy")))
             T("A17_no_frame_of_its_own_is_long", stats.longest < LONG_MS and mean < 8,
                 ("longest %.1f ms (under %d), mean %.2f ms (under 8)"):format(stats.longest, LONG_MS, mean))
+            local f = finished_of(lod)
+            T("A19_lod_done_line_counts_the_12_meshes", f ~= nil and f.made == 12 and f.none == 0,
+                f and ("made %d, none %d"):format(f.made, f.none) or "no done line")
             commands:spawn({ ["texture/mipmaps"] = {}, ["core/net/sync"] = false })
             heavy_batch(commands, meshes, mats, 40, "zz/lod_large_second")
             begin_stats()
@@ -209,6 +218,11 @@ app:add_systems(Update, {
                 textures_with_levels(images), #textures, heavy_with_levels(world, "zz/lod_large_second")))
             T("A18_with_texture_mipmaps_no_frame_of_their_own_is_long", stats.longest < LONG_MS and mean < 12,
                 ("longest %.1f ms (under %d), mean %.2f ms (under 12)"):format(stats.longest, LONG_MS, mean))
+            local f, m = finished_of(lod), finished_of(mip)
+            T("A19_lod_done_line_counts_both_batches", f ~= nil and f.made == 24 and f.none == 0,
+                f and ("made %d, none %d"):format(f.made, f.none) or "no done line")
+            T("A19_mipmaps_done_line_counts_every_texture", m ~= nil and m.written == #textures,
+                m and ("written %d of %d, unusable %d"):format(m.written, #textures, m.unusable) or "no done line")
             finish()
         end
     end

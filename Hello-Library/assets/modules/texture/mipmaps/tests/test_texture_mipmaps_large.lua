@@ -11,6 +11,7 @@
 --
 --   M12 every texture gets its levels, and no frame of the mod's own is long: its systems under
 --       33 ms in every frame, and under 8 ms a frame on average while it works (prints both)
+--   M13 its done line counts every texture, none it can't use
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -104,6 +105,9 @@ app:add_systems(Update, {
             T("M12_every_texture_gets_its_levels", done, ("%d of %d textures"):format(textures_with_levels(images), #textures))
             T("M12_no_frame_of_its_own_is_long", longest < LONG_MS and mean < 8,
                 ("longest %.1f ms (under %d), mean %.2f ms (under 8)"):format(longest, LONG_MS, mean))
+            local f = w and w.finished
+            T("M13_done_line_counts_every_texture", f ~= nil and f.written == #textures and f.unusable == 0,
+                f and ("written %d of %d, unusable %d"):format(f.written, #textures, f.unusable) or "no done line")
             finished = true
             suite.finish("TextureMipmapsLargeSuite")
         end

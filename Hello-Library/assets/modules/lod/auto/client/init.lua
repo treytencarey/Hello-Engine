@@ -31,7 +31,13 @@
 -- over the world under way (each mesh asset's copies, walked a few at a time); dirty, a look is
 -- due; done, known and skip, by mesh asset: its levels' distances, its triangle count, and that it
 -- gets none; fresh, the mesh entities landed this frame, which the next look takes; ranged, by mesh
--- entity, where the range the mod gave it ends. Paced by `LuaFrameBudget`.
+-- entity, where the range the mod gave it ends; made and none, the mesh assets given levels and those
+-- left with none since it started; finished, the counts the last done line printed ({ made, none }),
+-- nil before the first. Paced by `LuaFrameBudget`.
+--
+-- Done line: whenever a look ends with nothing to make and nothing landed meanwhile, and it has made
+-- or refused a mesh since the last line, one "[lod/auto] done: <n> meshes given levels, <m> left with
+-- none" in the log, the counts since it started, so a run shows that it worked.
 --
 -- Mesh data crosses packed: an attribute or the indices is a string of its numbers, little-endian.
 -- A mesh is read through `get`, in place, which marks nothing changed; each string is copied in a
@@ -113,7 +119,10 @@ end
 
 -- A mesh that ends with no levels: kept from looks until its asset changes, named once in the log.
 local function skip(w, key, reason)
-    if not w.skip[key] then print(("[lod/auto] %s: no levels (%s)"):format(key, reason)) end
+    if not w.skip[key] then
+        print(("[lod/auto] %s: no levels (%s)"):format(key, reason))
+        w.none = (w.none or 0) + 1
+    end
     w.skip[key] = true
 end
 
@@ -129,7 +138,7 @@ app:add_systems(First, {
     Commands,
 }, function(added, commands)
     for _ in ipairs(added:iter()) do
-        commands:init_resource("lod/auto/work", { dirty = true, done = {}, known = {}, skip = {}, fresh = {}, ranged = {} })
+        commands:init_resource("lod/auto/work", { dirty = true, done = {}, known = {}, skip = {}, fresh = {}, ranged = {}, made = 0, none = 0 })
     end
 end):in_set("lod/auto/start")
 
@@ -461,6 +470,7 @@ app:add_systems(Update, {
                     local first = copies(job.key, job.ids)[1]
                     if first ~= nil then give_all({ first }, done, job.handles) end
                     w.done[job.key] = done
+                    w.made = (w.made or 0) + 1
                     w.job, w.dirty = nil, true
                     break
                 end
@@ -475,6 +485,12 @@ app:add_systems(Update, {
             if key == nil then
                 w.look = nil
                 if look.again then w.dirty = true end
+                local made, none, last = w.made or 0, w.none or 0, w.finished
+                if look.best == nil and not look.again and made + none > (last and last.made + last.none or 0) then
+                    -- Nothing left to make: the done line, once for each change since the last.
+                    print(("[lod/auto] done: %d meshes given levels, %d left with none"):format(made, none))
+                    w.finished = { made = made, none = none }
+                end
                 if look.best ~= nil then
                     local parts = { "shape", "ATTRIBUTE_POSITION", "ATTRIBUTE_NORMAL", "ATTRIBUTE_UV_0", "ATTRIBUTE_UV_1",
                         "ATTRIBUTE_TANGENT", "ATTRIBUTE_COLOR" }

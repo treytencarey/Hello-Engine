@@ -11,7 +11,13 @@
 -- the largest surface it covers and its textures ({ id, key } by field); visit, the mesh entities
 -- whose surface and material are still to be read (one queued twice is read twice, to the same
 -- end); rescan, every mesh in the world is to be visited; pass, the textures a pick passes over (levels already, or a kind
--- it leaves alone) until an event about the image.
+-- it leaves alone) until an event about the image; written and unusable, the textures given levels and
+-- those it found it can't use since it started; finished, the counts the last done line printed
+-- ({ written, unusable }), nil before the first.
+--
+-- Done line: whenever nothing is left to pick and it has written or refused a texture since the last
+-- line, one "[texture/mipmaps] done: <n> textures given levels, <m> it can't use" in the log, the
+-- counts since it started, so a run shows that it worked.
 local Assets = require("bevy::asset::Assets")
 local AssetEvent = require("bevy::asset::AssetEvent")
 local Image = require("bevy::image::Image")
@@ -67,6 +73,7 @@ local function fill(w)
     if w.mats == nil then
         w.mats, w.visit, w.pass, w.rescan = {}, {}, {}, true
     end
+    w.written, w.unusable = w.written or 0, w.unusable or 0
 end
 
 app:add_systems(First, {
@@ -74,7 +81,7 @@ app:add_systems(First, {
     Commands,
 }, function(added, commands)
     for _ in ipairs(added:iter()) do
-        commands:init_resource("texture/mipmaps/work", { dirty = true, bad = {}, mats = {}, visit = {}, pass = {}, rescan = true })
+        commands:init_resource("texture/mipmaps/work", { dirty = true, bad = {}, mats = {}, visit = {}, pass = {}, rescan = true, written = 0, unusable = 0 })
     end
 end):in_set("texture/mipmaps/start")
 
@@ -251,6 +258,7 @@ app:add_systems(Update, {
                 target.sampler = { Descriptor = sampler }
                 w.repaint = job.handle
                 w.pass[key_of(job.handle:id())] = true
+                w.written = w.written + 1
             end
             w.job, w.dirty = nil, true
             break
@@ -286,7 +294,15 @@ app:add_systems(Update, {
             if worked then break end
             w.dirty = false
             local best = pick(w, images)
-            if best == nil then break end
+            if best == nil then
+                -- Nothing left: the done line, once for each change since the last.
+                local last = w.finished
+                if w.written + w.unusable > (last and last.written + last.unusable or 0) then
+                    print(("[texture/mipmaps] done: %d textures given levels, %d it can't use"):format(w.written, w.unusable))
+                    w.finished = { written = w.written, unusable = w.unusable }
+                end
+                break
+            end
             -- Its pixels, read once; one it can't use is passed over from now on, and the next is
             -- looked for.
             local image = images:get(best)
@@ -294,6 +310,7 @@ app:add_systems(Update, {
             local data = image.data
             if data == nil or #data ~= width * height * 4 then
                 w.bad[key_of(best:id())], w.dirty = true, true
+                w.unusable = w.unusable + 1
             else
                 w.job = { handle = best, s = Filter.new(data, width, height, srgb), width = width, height = height }
             end
