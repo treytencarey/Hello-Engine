@@ -11,7 +11,7 @@
 --   A1 the levels: each copy's mesh gets children marked `lod/auto/level`, fewer triangles each,
 --      the original's range ends where the first begins, each begins where the one before ends,
 --      the last never ends, each with the original's bounds; nothing of the mod's is on any object
---      or on an original
+--      or on an original; each level has a value of every attribute for every vertex it names
 --   A2 made once: every copy uses the same level meshes, and zz_big's distances are twice the others'
 --   A3 a copy landing later gets the same level meshes, with none made
 --   A4 left alone: the light cube, the skinned and the morph ball, and the artist's copy, which keeps
@@ -22,7 +22,8 @@
 --   A11 a flat grid, whose levels are all exact, gets one level, the coarsest, from the start
 --   A12 left alone too: a grid under `min_triangles` that could be simplified, a line list, and
 --      a mesh with a `VisibilityRange` of another's, which keeps it, one written in the frame a
---      copy of a finished mesh lands too
+--      copy of a finished mesh lands too; and not left alone, a grid of 800 triangles on 16-bit
+--      indices, counted from its index string as it is: between `min_triangles` and twice it
 --   A13 a copy switched to another mesh loses the old levels and gets the new mesh's; that mesh,
 --      whose copies have all gone, gets its levels made again
 --   A14 a light mesh changed into a heavy one gets levels; a mesh changed while it is being made
@@ -30,7 +31,8 @@
 --   A15 no frame of the mod's own is long (prints the longest)
 --   A16 a flat-shaded box, every triangle its own vertices, normals and texture coordinates, gets
 --      levels, and every corner of every level keeps the normal of a face its triangle lies in; one
---      textured face by face keeps each level's triangles on one face's texture
+--      textured face by face keeps each level's triangles on one face's texture; no level has a
+--      triangle of no area, and each attribute of each level has a value for every vertex
 --   A6 a changed material on an original is followed by its levels
 --   A7 a changed mesh asset makes its levels again: one set on each copy, new meshes
 --   A8 a mesh being made is drawn in full meanwhile, over many frames; a hot reload then leaves one
@@ -120,8 +122,24 @@ local function set_aabb(m) return aabb_text(m:get("Aabb")) end
 
 local function triangles(meshes, handle)
     local copy = meshes:get(handle)
-    local by = copy and copy.indices and (copy.indices.U32 or copy.indices.U16)
-    return by and #by[1] // 3 or -1
+    local packed = copy and copy:indices()
+    if packed == nil then return -1 end
+    local name, s = next(packed)
+    return #s // (name == "U16" and 2 or 4) // 3
+end
+
+-- A packed attribute or index string, as the engine answers it (`{ Float32x3 = s }`, `{ U32 = s }`),
+-- as a list: a table of numbers a vertex, or a number an index.
+local function unpacked(packed)
+    local format, s = next(packed)
+    local layout = ({ Float32x2 = { "<ff", 8 }, Float32x3 = { "<fff", 12 }, U16 = { "<I2", 2 }, U32 = { "<I4", 4 } })[format]
+    local out = {}
+    for pos = 1, #s, layout[2] do
+        local v = { string.unpack(layout[1], s, pos) }
+        v[#v] = nil
+        out[#out + 1] = (format == "U16" or format == "U32") and v[1] or v
+    end
+    return out
 end
 
 -- Each original mesh of a node: its range, and its levels in order, with their meshes' names,
@@ -234,7 +252,10 @@ step(after(0.5), function(world, commands, assets, meshes, materials)
     }):id()
 end)
 step(function(world, commands, assets, meshes)
+    -- The scene's props and the flat grid, each a mesh waiting its turn, all with levels.
+    local f = world:query({ iter_many = { flat }, optional = { "Children" } })[1]
     return node(world, root, "zz_big") ~= nil and select(1, well_formed(world, meshes, root, PROPS))
+        and f ~= nil and #levels_of(world, f) > 0
 end, function(world, commands, assets, meshes)
     local ok, said = well_formed(world, meshes, root, PROPS)
     T("A1_each_copy_gets_levels_in_order", ok, said)
@@ -252,6 +273,22 @@ end, function(world, commands, assets, meshes)
     end
     T("A1_nothing_marked_on_any_object", marked == 0 and on_originals == 0,
         string.format("%d objects and %d originals marked", marked, on_originals))
+    -- Each level of each prop has a value of every attribute for every vertex its triangles name.
+    local whole, short = 0, 0
+    for _, name in ipairs(PROPS) do
+        for _, m in ipairs(originals(world, node(world, root, name):id())) do
+            for _, l in ipairs(levels_of(world, m)) do
+                local level = meshes:get(l:get("Mesh3d"))
+                local count = #unpacked(level:attribute(Mesh.ATTRIBUTE_POSITION))
+                local top = -1
+                for _, i in ipairs(unpacked(level:indices())) do top = math.max(top, i) end
+                local normals = level:attribute(Mesh.ATTRIBUTE_NORMAL)
+                if top < count and (normals == nil or #unpacked(normals) == count) then whole = whole + 1 else short = short + 1 end
+            end
+        end
+    end
+    T("A1_each_level_has_every_attribute_for_every_vertex_it_names", whole > 0 and short == 0,
+        string.format("%d levels whole, %d short", whole, short))
 
     -- Made once: each primitive's level meshes are shared by every copy.
     local by_key = {}
@@ -367,7 +404,7 @@ function(world, commands, assets, meshes)
     before_change = { key = tostring(top:get("Mesh3d")), handles = {} }
     for _, l in ipairs(levels_of(world, top)) do before_change.handles[tostring(l:get("Mesh3d"))] = true end
     local mesh = meshes:get_mut(top:get("Mesh3d"))
-    local _, pos = next(mesh:attribute(Mesh.ATTRIBUTE_POSITION))
+    local pos = unpacked(mesh:attribute(Mesh.ATTRIBUTE_POSITION))
     for _, p in ipairs(pos) do p[1], p[2], p[3] = p[1] * 1.1, p[2] * 1.1, p[3] * 1.1 end
     mesh:insert_attribute(Mesh.ATTRIBUTE_POSITION, { Float32x3 = pos })
 end)
@@ -582,7 +619,7 @@ app:add_systems(Update, {
     end
 end):in_set("zz/lod_auto_ranged_on_landing"):before("lod/auto/work")
 
-local small, small_mesh, lines, foreign, ranged_late, switched, moving, moving_mesh
+local small, small_mesh, lines, foreign, ranged_late, short16, switched, moving, moving_mesh
 step(after(0.2), function(world, commands, assets, meshes, materials)
     local function spawn(handle, extra)
         local c = { Mesh3d = handle, ["MeshMaterial3d<StandardMaterial>"] = materials:add({}), Transform = {}, ["core/net/sync"] = false }
@@ -593,6 +630,11 @@ step(after(0.2), function(world, commands, assets, meshes, materials)
     small = spawn(small_mesh)
     -- Lines on a grid's own indices: read as triangles, a mesh the simplifier would collapse.
     lines = spawn(make(meshes, "LineList", grid_mesh(32)))
+    local pos16, idx16 = grid_mesh(20)
+    local mesh16 = Mesh.new("TriangleList", "MAIN_WORLD|RENDER_WORLD")
+    mesh16:insert_attribute(Mesh.ATTRIBUTE_POSITION, { Float32x3 = pos16 })
+    mesh16:insert_indices({ U16 = idx16 })
+    short16 = spawn(meshes:add(mesh16))
     foreign = spawn(make(meshes, "TriangleList", grid_mesh(32)))
     commands:entity(foreign):insert({
         VisibilityRange = { start_margin = { start = 0, ["end"] = 0 }, end_margin = { start = 10, ["end"] = 11 }, use_aabb = false },
@@ -642,11 +684,15 @@ end), function(world, commands, assets, meshes)
     local pos = ball_mesh(150, 151, 2)
     mesh:insert_attribute(Mesh.ATTRIBUTE_POSITION, { Float32x3 = pos })
 end)
-step(function(world) local e = entity(world, moving) return e ~= nil and #levels_of(world, e) > 0 end, function(world, commands, assets, meshes)
+step(function(world)
+    local e, g = entity(world, moving), entity(world, short16)
+    return e ~= nil and #levels_of(world, e) > 0 and g ~= nil and #levels_of(world, g) > 0
+end, function(world, commands, assets, meshes)
+    T("A12_a_grid_of_800_triangles_on_16_bit_indices_gets_levels", #levels_of(world, entity(world, short16)) > 0, "")
     -- The coarsest level's farthest corner: about 2 m for the new shape, 1 m for the old.
     local ls = levels_of(world, entity(world, moving))
-    local level = meshes:get_mut(ls[#ls]:get("Mesh3d"))
-    local _, pos = next(level:attribute(Mesh.ATTRIBUTE_POSITION))
+    local level = meshes:get(ls[#ls]:get("Mesh3d"))
+    local pos = unpacked(level:attribute(Mesh.ATTRIBUTE_POSITION))
     local far = 0
     for _, p in ipairs(pos) do far = math.max(far, math.sqrt(p[1] * p[1] + p[2] * p[2] + p[3] * p[3])) end
     T("A14_a_mesh_changed_while_being_made_gets_levels_of_its_new_shape", far > 1.8, string.format("farthest corner %.2f m", far))
@@ -706,9 +752,11 @@ end, function(world, commands, assets, meshes)
     -- Each triangle of each level of the tiled box on one face's stretch of the texture.
     local off, said = 0, {}
     for _, l in ipairs(levels_of(world, entity(world, tiled))) do
-        local level = meshes:get_mut(l:get("Mesh3d"))
-        local _, uv = next(level:attribute(Mesh.ATTRIBUTE_UV_0))
-        local idx = level:indices().U32[1]
+        local level = meshes:get(l:get("Mesh3d"))
+        local uv = unpacked(level:attribute(Mesh.ATTRIBUTE_UV_0))
+        local idx = unpacked(level:indices())
+        local count = #unpacked(level:attribute(Mesh.ATTRIBUTE_POSITION))
+        if #uv ~= count or #unpacked(level:attribute(Mesh.ATTRIBUTE_NORMAL)) ~= count then off = off + 1000 end
         said[#said + 1] = tostring(#idx // 3)
         for i = 1, #idx, 3 do
             local face = math.floor(uv[idx[i] + 1][1] / 4)
@@ -722,10 +770,11 @@ end, function(world, commands, assets, meshes)
     local ls = levels_of(world, entity(world, box))
     local wrong, tris, said = 0, 0, {}
     for _, l in ipairs(ls) do
-        local level = meshes:get_mut(l:get("Mesh3d"))
-        local _, pos = next(level:attribute(Mesh.ATTRIBUTE_POSITION))
-        local _, nrm = next(level:attribute(Mesh.ATTRIBUTE_NORMAL))
-        local idx = level:indices().U32[1]
+        local level = meshes:get(l:get("Mesh3d"))
+        local pos = unpacked(level:attribute(Mesh.ATTRIBUTE_POSITION))
+        local nrm = unpacked(level:attribute(Mesh.ATTRIBUTE_NORMAL))
+        local idx = unpacked(level:indices())
+        if #nrm ~= #pos then wrong = wrong + 1000 end
         said[#said + 1] = tostring(#idx // 3)
         for i = 1, #idx, 3 do
             local a, b, c = pos[idx[i] + 1], pos[idx[i + 1] + 1], pos[idx[i + 2] + 1]
@@ -734,6 +783,8 @@ end, function(world, commands, assets, meshes)
             local nx, ny, nz = uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx
             local len = math.sqrt(nx * nx + ny * ny + nz * nz)
             tris = tris + 1
+            -- A triangle of no area has no face for its corners to keep.
+            if len < 1e-9 then wrong = wrong + 3 end
             for k = 0, 2 do
                 local m = nrm[idx[i + k] + 1]
                 if (nx * m[1] + ny * m[2] + nz * m[3]) / len < 0.9999 then wrong = wrong + 1 end

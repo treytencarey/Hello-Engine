@@ -10,8 +10,8 @@
 -- s.levels: { { indices, vertices, normals, triangles, error }, ... }, one for each fraction reached
 -- Simplify.distances(errors, pixel, merge): where each level is drawn from, and which are kept
 --
--- `positions` is a list of { x, y, z }, `indices` a flat list of 0-based vertex indices, three to a
--- triangle. A level's `vertices` lists, 0-based, the original vertex each of its vertices takes its
+-- `positions` is a list of { x, y, z }, or flat (below); `indices` a flat list of 0-based vertex
+-- indices, three to a triangle. A level's `vertices` lists, 0-based, the original vertex each of its vertices takes its
 -- position and attributes from, `normals` the one it takes its normal and tangent from (the same
 -- but for a vertex the level made), and its `indices` index those lists: a level reuses the mesh's
 -- own values and nothing is interpolated. `error` is in the mesh's units: the largest distance from
@@ -20,6 +20,11 @@
 -- `looks`, optional, lists per-vertex lists of values (texture coordinates, colours): two vertices
 -- at one place with the same values in all of them differ only in normal, a hard edge, and not in
 -- look. Without it every vertex is its own look.
+--
+-- A list of values may be flat instead: `{ width = k, n = vertices, v1a, v1b, .., v2a, .. }`, k
+-- numbers to a vertex one after another (width 0: one number each, the list itself). A mesh's
+-- attributes kept this way are a few tables, not one for each vertex, which every garbage
+-- collection would walk while the mesh is in hand.
 --
 -- Corners at one place are one point for the shape; each vertex keeps its own attributes, so a
 -- point with several vertices sits on a seam (texture or hard edge). A collapse moves a point onto
@@ -156,7 +161,7 @@ function Simplify.new(positions, indices, fractions, looks)
     return {
         positions = positions, indices = indices, fractions = fractions,
         looks = looks, look = looks and {} or nil, interned = {}, buf = {},
-        nv = #positions, made = {},
+        nv = positions.n or #positions, made = {},
         phase = "weld", at = 0,
         np = 0, nt = 0, live = 0,
         vp = {}, px = {}, py = {}, pz = {}, pverts = {}, welded = {},
@@ -190,12 +195,19 @@ local setup = {}
 -- A point for each place; `vp` maps each vertex (1-based) to its point.
 function setup.weld(s, units)
     local positions, vp, px, py, pz, pverts, welded, q = s.positions, s.vp, s.px, s.py, s.pz, s.pverts, s.welded, s.q
-    local v, nv = s.at, #positions
+    local v, nv = s.at, positions.n or #positions
+    local flat = positions.width ~= nil
     while units > 0 and v < nv do
         v = v + 1
         units = units - 1
-        local p = positions[v]
-        local x, y, z = p[1], p[2], p[3]
+        local x, y, z
+        if flat then
+            local o = 3 * (v - 1)
+            x, y, z = positions[o + 1], positions[o + 2], positions[o + 3]
+        else
+            local p = positions[v]
+            x, y, z = p[1], p[2], p[3]
+        end
         local key = string.pack("ddd", x, y, z)
         local id = welded[key]
         if id == nil then
@@ -214,7 +226,17 @@ function setup.weld(s, units)
         if s.looks then
             local buf = clear(s.buf)
             for _, values in ipairs(s.looks) do
-                for _, c in ipairs(values[v] or {}) do buf[#buf + 1] = c end
+                local width = values.width
+                if width == nil then
+                    for _, c in ipairs(values[v] or {}) do buf[#buf + 1] = c end
+                elseif width == 0 then
+                    if values[v] ~= nil then buf[#buf + 1] = values[v] end
+                else
+                    local o = width * (v - 1)
+                    for c = o + 1, o + width do
+                        if values[c] ~= nil then buf[#buf + 1] = values[c] end
+                    end
+                end
             end
             local key = string.pack(string.rep("d", #buf), table.unpack(buf))
             local look = s.interned[key]

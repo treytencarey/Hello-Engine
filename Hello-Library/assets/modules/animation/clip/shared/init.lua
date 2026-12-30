@@ -251,7 +251,7 @@ local function apply(e, player, clips, with, seeking)
         local active = player.AnimationPlayer:animation(index)
         local handle = clip_handle(clip, e:get("animation/clip/source") or {}, with.gltfs)
         local asset = handle and clips:get(handle) or nil
-        local duration = asset and asset.duration or nil
+        local duration = asset and asset:duration() or nil
         local at = to ~= nil and Clip.place(to, duration) or nil
         if weight <= 0 then
             if active then player.AnimationPlayer:stop(index) end

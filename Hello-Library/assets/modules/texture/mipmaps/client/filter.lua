@@ -11,6 +11,12 @@
 -- a size is odd, the last column or row is left out of the average. With `srgb` the colour is
 -- averaged in linear light, through two tables, and alpha as stored; without it, all four channels
 -- as stored (normal, metallic-roughness and occlusion data).
+--
+-- Joins are calls of `step` to themselves (`s.joining` says one is next): a finished level's rows
+-- into one string, which the next level reads (16 MB for a 4096 texture's first level, about 12
+-- ms), and at the end the image and its levels into `s.data`, with one `..`, which sizes the result
+-- once and copies each part once (about 15 ms for a 4096 texture, 4 ms for a 2048 one;
+-- `table.concat`, growing its buffer as it goes, took 60 to 100 ms for the 4096 one).
 
 local Filter = {}
 
@@ -36,23 +42,50 @@ function Filter.count(width, height)
     return n
 end
 
--- The state only: `step` does the work.
+-- The state only: `step` does the work. `src` is the level read, `rows` the rows of the level made.
 function Filter.new(data, width, height, srgb)
+    local one = width == 1 and height == 1
     return {
         src = data, w = width, h = height, srgb = srgb,
         nw = math.max(1, width // 2), nh = math.max(1, height // 2),
         y = 0, rows = {}, out = {},
-        parts = { data }, levels = 1, done = width == 1 and height == 1,
-        data = (width == 1 and height == 1) and data or nil,
+        parts = { data }, levels = 1, done = one, joining = false,
+        data = one and data or nil,
     }
+end
+
+-- The image and its levels as one string. One `..` over them all; past 15 levels (an image over
+-- 16384 pixels, larger than a GPU takes) `table.concat`.
+local function join(p)
+    if #p > 15 then return table.concat(p) end
+    return p[1] .. (p[2] or "") .. (p[3] or "") .. (p[4] or "") .. (p[5] or "") .. (p[6] or "") .. (p[7] or "")
+        .. (p[8] or "") .. (p[9] or "") .. (p[10] or "") .. (p[11] or "") .. (p[12] or "") .. (p[13] or "")
+        .. (p[14] or "") .. (p[15] or "")
 end
 
 local byte, floor = string.byte, math.floor
 
--- Up to `rows` rows of output; true once every level is made, `s.data` holding them all. A row
--- of the next level comes from two rows of the one above, each pair of pixels read into locals,
--- so a row makes no garbage but its own string.
+-- Up to `rows` rows of output, or a join; true once every level is made and joined, `s.data`
+-- holding them all. A row of the next level comes from two rows of the one above, each pair of
+-- pixels read into locals, so a row makes no garbage but its own string.
 function Filter.step(s, rows)
+    if s.joining then
+        s.joining = false
+        if s.y == s.nh then
+            -- A level finished: its rows joined, read by the next.
+            local level = table.concat(s.rows)
+            s.parts[#s.parts + 1] = level
+            s.levels = s.levels + 1
+            s.src, s.w, s.h = level, s.nw, s.nh
+            s.nw, s.nh = math.max(1, s.w // 2), math.max(1, s.h // 2)
+            s.y, s.rows = 0, {}
+            s.joining = s.w == 1 and s.h == 1
+        else
+            s.data, s.parts, s.src, s.rows = join(s.parts), nil, nil, nil
+            s.done = true
+        end
+        return s.done
+    end
     while rows > 0 and not s.done do
         local src, w, srgb, nw, out = s.src, s.w, s.srgb, s.nw, s.out
         local top, bottom = 2 * s.y * w * 4, math.min(2 * s.y + 1, s.h - 1) * w * 4
@@ -80,15 +113,8 @@ function Filter.step(s, rows)
         s.rows[s.y] = string.char(table.unpack(out, 1, nw * 4))
         rows = rows - 1
         if s.y == s.nh then
-            local level = table.concat(s.rows)
-            s.parts[#s.parts + 1] = level
-            s.levels = s.levels + 1
-            s.src, s.w, s.h = level, s.nw, s.nh
-            s.nw, s.nh = math.max(1, s.w // 2), math.max(1, s.h // 2)
-            s.y, s.rows = 0, {}
-            if s.w == 1 and s.h == 1 then
-                s.done, s.data, s.parts, s.src = true, table.concat(s.parts), nil, nil
-            end
+            s.joining = true
+            return false
         end
     end
     return s.done

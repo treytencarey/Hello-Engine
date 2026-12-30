@@ -298,8 +298,24 @@ local function plan_key(meshes, tune)
     return table.concat(keys, "|")
 end
 
+-- A packed attribute, as the engine answers it (`{ Float32x3 = s }`, the numbers little-endian), as
+-- a table of numbers for each vertex, the form the planner takes. Nil for a format it doesn't read.
+local function per_vertex(packed)
+    local format, str = next(packed)
+    local layout = ({ Float32x3 = { "<fff", 12 }, Float32x4 = { "<ffff", 16 }, Uint16x4 = { "<I2I2I2I2", 8 } })[format]
+    if layout == nil then return nil end
+    local out = {}
+    for pos = 1, #str - layout[2] + 1, layout[2] do
+        local v = { string.unpack(layout[1], str, pos) }
+        v[#v] = nil
+        out[#out + 1] = v
+    end
+    return out
+end
+
 -- A body's model planned: from its meshes, or from its skeleton where the meshes carry no vertex
--- data in the main world. Nil while a skin's bind poses are not loaded.
+-- data in the main world. Nil while a skin's bind poses are not loaded. A mesh is read in place,
+-- through `get`, which marks nothing changed.
 local function plan_for(meshes, bones, maps, mesh_assets, bindposes, tune)
     local started = os.clock()
     local model = { joints = {}, meshes = {} }
@@ -311,16 +327,19 @@ local function plan_for(meshes, bones, maps, mesh_assets, bindposes, tune)
         local skinned = m:get("SkinnedMesh")
         local poses = bindposes:get(skinned.inverse_bindposes)
         if poses == nil then return nil end
-        local mesh = mesh_assets:get_mut(m:get("Mesh3d"))
+        local mesh = mesh_assets:get(m:get("Mesh3d"))
         local positions = mesh and mesh:attribute(Mesh.ATTRIBUTE_POSITION)
         local indices = mesh and mesh:attribute(Mesh.ATTRIBUTE_JOINT_INDEX)
         local weights = mesh and mesh:attribute(Mesh.ATTRIBUTE_JOINT_WEIGHT)
+        positions = positions and per_vertex(positions)
+        indices = indices and per_vertex(indices)
+        weights = weights and per_vertex(weights)
         if positions and indices and weights then
             local map = maps[mi]
             model.meshes[#model.meshes + 1] = {
-                positions = select(2, next(positions)),
-                indices = select(2, next(indices)),
-                weights = select(2, next(weights)),
+                positions = positions,
+                indices = indices,
+                weights = weights,
                 joints = map,
                 poses = poses,
             }
@@ -353,7 +372,7 @@ app:add_systems(Update, {
     Query[{ with = { "GlobalTransform", "Transform" }, optional = { "Name", "GltfExtras", "avatar/ragdoll/joint" },
         without = { "avatar/ragdoll" } }],
     Query[{ with = { "avatar/rig/bone" }, optional = { "avatar/rig/arm", "avatar/rig/leg" } }],
-    ResMut[Assets[Mesh]],
+    Res[Assets[Mesh]],
     Res[Assets[SkinnedMeshInverseBindposes]],
     Option[Res["avatar/ragdoll/plans"]],
     Commands,
