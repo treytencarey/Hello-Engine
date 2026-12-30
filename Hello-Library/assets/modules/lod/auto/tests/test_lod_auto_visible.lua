@@ -18,6 +18,10 @@
 --      the share of the rock's own pixels that differ, a measurement: 5% and 11% (the smooth ball
 --      0.2% to 1.5%), and as much with levels drawn 20 times too near, as simplifying a faceted look
 --      changes a share of its facets at any size
+--   W7 ranges added elsewhere, which give every range a new slot in the renderer's table, leave the
+--      rock's coarsest level drawn: the picture after six more ranges differs by little from the one
+--      before (in Level 0 such a level vanished, stools and desks among them); and in a second with
+--      no range touched, no ranged mesh has its visibility marked changed
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")
@@ -39,8 +43,15 @@ local W, H = 1280, 720
 local CORNER = 160
 
 local carrier, prop, near_cam, far_cam, rock_mesh, rock_material
+-- A range drawn only past 100 m on an entity of its own, spawned first: W7 adds more like it, and
+-- their table, older than any level's, takes the first slots of the renderer's table.
+local function far_range(commands, k)
+    return commands:spawn({ Transform = {}, ["core/net/sync"] = false, VisibilityRange = {
+        start_margin = { start = 100 + k, ["end"] = 101 + k }, end_margin = { start = 1000, ["end"] = 1001 }, use_aabb = false } })
+end
 app:add_systems(Startup, { World, Commands, ResMut[Assets[Mesh]], ResMut[Assets[StandardMaterial]] }, function(world, commands, meshes, materials)
     Net.declare_ownership(world, commands)
+    far_range(commands, 0)
     commands:spawn({
         ["core/world/net"] = { mode = "client" },
         ["core/net"] = { mode = "client", name = "zzlodautovis" },
@@ -378,6 +389,43 @@ step(function(world) return #levels(world) > 0 end, function(world, commands)
     place(commands, near_cam, stands[1], true, true)
 end)
 pictures("W6", true)
+
+-- W7: the rock's coarsest level alone, before and after six ranges are added elsewhere; then a
+-- quiet second.
+local before_ranges, background, touched_frames = nil, nil, 0
+app:add_systems(Update, { Query[{ changed = { "ViewVisibility" }, with = { "VisibilityRange" } }] }, function(changed)
+    if not changed:is_empty() then touched_frames = touched_frames + 1 end
+end):in_set("zz/lod_auto_touched")
+step(function() return true end, function(world, commands)
+    commands:entity(carrier):insert({ ["lod/auto"] = {} })
+end)
+step(function(world) return #levels(world) > 0 end, function(world, commands)
+    place(commands, near_cam, stands[#stands], true, true)
+    commands:entity(prop):insert({ Visibility = "Hidden" })
+end)
+step(after(1), function(world, commands) capture(commands) end)
+step(function() return shot ~= nil end, function(world, commands)
+    background = shot
+    commands:entity(prop):insert({ Visibility = "Inherited" })
+end)
+step(after(1), function(world, commands) capture(commands) end)
+step(function() return shot ~= nil end, function(world, commands)
+    before_ranges = shot
+    for k = 1, 6 do far_range(commands, k) end
+end)
+step(after(0.5), function(world, commands) capture(commands) end)
+step(function() return shot ~= nil end, function(world, commands)
+    local share, mean = compare(before_ranges, shot)
+    local before_cover, after_cover = compare(background, before_ranges, 4), compare(background, shot, 4)
+    print(string.format("[lod/auto] W7: the rock covers %.3f%% of the window before, %.3f%% after; %.3f%% of pixels differ",
+        before_cover * 100, after_cover * 100, share * 100))
+    T("W7_ranges_added_elsewhere_leave_a_level_drawn", before_cover > 0.0005 and after_cover > 0.5 * before_cover and share < 0.002 and mean < 0.5,
+        string.format("covers %.3f%% then %.3f%%; %.3f%% of pixels differ, mean %.3f", before_cover * 100, after_cover * 100, share * 100, mean))
+    touched_frames = 0
+end)
+step(after(1), function(world, commands)
+    T("W7_a_quiet_second_takes_no_mesh_into_the_renderer_again", touched_frames == 0, touched_frames .. " frames with a ranged mesh's visibility marked")
+end)
 
 local done = false
 app:add_systems(Update, { World, Commands }, function(world, commands)
