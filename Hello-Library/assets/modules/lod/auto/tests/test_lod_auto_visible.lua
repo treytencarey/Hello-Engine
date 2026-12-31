@@ -21,7 +21,8 @@
 --   W7 ranges added elsewhere, which give every range a new slot in the renderer's table, leave the
 --      rock's coarsest level drawn: the picture after six more ranges differs by little from the one
 --      before (in Level 0 such a level vanished, stools and desks among them); and in a second with
---      no range touched, no ranged mesh has its visibility marked changed
+--      no range touched, no ranged mesh has its visibility marked changed. The mod has no system for
+--      this: what W7 proves is core's `core/visibility_range`, which keeps every range's slot fresh
 require("modules/core/init.lua")
 require("modules/core/mod_registry/init.lua")
 local helpers = require("modules/core/test_helpers.lua")

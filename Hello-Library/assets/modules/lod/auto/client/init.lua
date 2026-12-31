@@ -579,24 +579,6 @@ end):in_set("lod/auto/work"):after("lod/auto/watch"):run_if({
     return w ~= nil and not carriers:is_empty() and (w.job ~= nil or w.look ~= nil or w.dirty)
 end)
 
--- Fresh slots: Bevy 0.17 gives every `VisibilityRange` a new slot in the renderer's table of ranges
--- whenever any range is added, changed or removed, but hands a mesh its slot only when one of the
--- mesh's own components changes. A mesh that stood still meanwhile keeps its old slot, and the
--- renderer fades it by another mesh's range, often to nothing, while `ViewVisibility` still counts
--- it seen. So in such a frame the `ViewVisibility` of every mesh with a range, the artist's too, is
--- marked changed, its value kept: Bevy takes such a mesh into the renderer again, slot and all.
--- `ViewVisibility`, not the range, as only the renderer watches it change (`collider/mesh` and
--- `collider/bb` watch ranges), and marking it can't set this system off again. Last, after the
--- frame's ranges have landed and Bevy has worked out what is seen.
-app:add_systems(Last, {
-    Query[{ changed = { "VisibilityRange" } }],
-    Query[{ removed = { "VisibilityRange" } }],
-    Query[{ with = { "VisibilityRange", Mut["ViewVisibility"] } }],
-}, function(changed, removed, ranged)
-    if changed:is_empty() and removed:is_empty() then return end
-    for _, e in ipairs(ranged:iter_mut()) do e:get_mut("ViewVisibility"):set_changed() end
-end):in_set("lod/auto/fresh_slots")
-
 -- The carrier gone and none left: each original loses the range the mod gave it. The levels, marked
 -- `lod/auto/level`, `mod_registry` takes as the mod stops.
 app:add_systems(Update, {

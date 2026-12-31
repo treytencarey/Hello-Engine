@@ -7,13 +7,13 @@ keywords: [texture, mipmaps, mip levels, anisotropic filtering, shimmer, aliasin
 
 # texture/mipmaps
 
-Gives every texture of the standard materials in the world a full chain of mip levels, a little each frame, and samples it with anisotropic filtering, so a distant floor or wall stops shimmering as the camera moves. One carrier anywhere in the world turns it on; no object, material or Blender file needs a mark. A PNG or JPG in a glTF arrives with one level, so without this mod its far side sparkles.
+Gives every texture of the standard materials in the world a full chain of mip levels, a little each frame, and samples it with anisotropic filtering, so a distant floor or wall stops shimmering as the camera moves. Every client world has it from the engine, on its world entity, so there is nothing to add; one carrier anywhere in the world turns it on, and no object, material or Blender file needs a mark. A PNG or JPG in a glTF arrives with one level, so without this mod its far side sparkles.
 
 Client half only (`client/init.lua`): a server has no renderer and makes no levels. Declares no `core/net/sync`.
 
 ## Components
 
-- `texture/mipmaps = { anisotropy }`, on one entity of the world (a game adds it where it boots; a world carries it once, and with more than one, any one's value may be used).
+- `texture/mipmaps = { anisotropy }`, on one entity of the world. The engine puts `{}` on every client world's entity (`core/world_defaults`, with `lod/auto`); a server world, root and a player's library VM get none. A game's own carrier still works, but a world carries it once, and with more than one, any one's value may be used: for a value of its own, a game writes it on the world entity's `texture/mipmaps`, or opts out and spawns its own.
   - `anisotropy`: how many samples the GPU takes along a surface seen at a slant, a whole number from 1 (none) to 16. Default 8. It is read when a texture is finished, so a change applies to the textures finished after it.
 - Nothing goes on any object or material: the levels and the sampler are written into the images themselves. Each material using a finished texture is marked changed the frame after, as Bevy draws a material with the texture it was prepared with until the material changes; nothing in it is written.
 - Lua resource `texture/mipmaps/work`: the texture in hand (its handle, its pixels and the levels made so far); whether a pick of the next texture is due; what the mod knows of each material on a mesh with bounds, by material asset (its id, the largest surface it covers, and its textures' ids, not their handles, so it keeps no image alive); the mesh entities still to visit; the images the mod found it can't use (forgotten when one changes or goes) and those a pick passes over (levels already, or a kind it leaves alone; forgotten at any event about the image); the texture written last, whose materials are marked the next frame; and how many textures it has given levels and found it can't use since it started, with the counts its last done line printed. Plain data but for entity ids and asset ids. It survives a hot reload, and goes with the last carrier.
@@ -28,8 +28,21 @@ Client half only (`client/init.lua`): a server has no renderer and makes no leve
 
 ## Use
 
+Nothing to add: every client world has it from the engine, with the default above.
+
+**To opt out**, remove `core/world_defaults` from the world entity in the client half of your `world/boot`:
+
 ```lua
--- where the game boots, on any entity of the world
+app:add_systems(First, { Query[{ added = { "world/boot" } }], Commands }, function(boots, commands)
+    for _, e in ipairs(boots:iter()) do commands:entity(e:id()):remove("core/world_defaults") end
+end):in_set("world/boot/client")
+```
+
+That takes `lod/auto` too. To keep one of the two, opt out and spawn it yourself. **Do it at boot:** a texture the mod has finished keeps its levels and sampler, as they are written into the image itself, so opting out later stops only the textures not yet done.
+
+**A carrier of your own**, after opting out or in a VM the engine gives none (a test, a VM built by hand):
+
+```lua
 commands:spawn({ ["texture/mipmaps"] = {} })
 -- or with its own value
 commands:spawn({ ["texture/mipmaps"] = { anisotropy = 16 } })

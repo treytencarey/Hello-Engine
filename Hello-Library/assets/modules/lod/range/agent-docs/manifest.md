@@ -55,6 +55,7 @@ In Blender:
 - **Removed** from an object that stays, the mod takes `VisibilityRange` off its meshes, or gives them the range of an object above that has one. A despawned object takes its meshes with it.
 - **Shadows**: a light draws what is in range of a camera, so with two cameras two levels of one prop can cast at once.
 - **The artist's levels win over `lod/auto`'s**: `lod/auto` makes no levels at or below an object with `lod/range`, and takes away any it made when `lod/range` arrives; `lod/range` names no other mod.
+- **Fresh slots are core's.** `core/visibility_range`, in every VM, keeps each mesh with a `VisibilityRange` drawn by its own range when ranges are added, changed or removed elsewhere (Bevy 0.17.3 otherwise fades a still mesh by another's range, often to nothing).
 - **Bevy does not pass a range down to children**, which is why it goes on each mesh.
 - Reuse: it knows meshes and distances only.
 
